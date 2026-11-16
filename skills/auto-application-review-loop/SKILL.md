@@ -207,12 +207,14 @@ Append to `AUTO_REVIEW.md` per the loop-contract template. Write `REVIEW_STATE.j
 
 ## Termination & report
 
+Initialize `review-stage/RUN.json` at run start (`bash tools/run.sh init_review_run.py init --skill=application --draft="$DRAFT_PATH" --trace-dir="$TRACE_DIR"`).
+
 On stop (approved or MAX_ROUNDS):
 
-1. Set `status: completed` in `REVIEW_STATE.json`.
+1. Set `status: completed` in `REVIEW_STATE.json` (with `outcome: "approved"` or `"rejected"`).
 2. Final summary in `AUTO_REVIEW.md`: per-round score progression table, list of fixes applied, list of weaknesses NOT addressed (if MAX_ROUNDS hit).
-3. If approved -> copy final draft to `review-stage/application_approved_{timestamp}.md`.
-4. If MAX_ROUNDS without approval -> present per-persona blockers and ask the user: continue manually / pivot framing / accept as-is. Do NOT silently approve.
+3. If approved -> copy final draft to `review-stage/application_approved_{timestamp}.md`, finalize `RUN.json` (`bash tools/run.sh init_review_run.py finalize --status=approved --approved-file=...`), and generate the HTML report (`bash tools/run.sh generate_run_report.py review-stage || true`).
+4. If MAX_ROUNDS without approval -> finalize `RUN.json` (`bash tools/run.sh init_review_run.py finalize --status=rejected`), generate the HTML report (`bash tools/run.sh generate_run_report.py review-stage || true`), present per-persona blockers and ask the user: continue manually / pivot framing / accept as-is. Do NOT silently approve.
 
 ## Application-specific anti-patterns the personas reject
 
@@ -310,3 +312,4 @@ Every Codex MCP call is traced to `review-stage/traces/application/{date}_run{NN
 - [`shared-references/persona-library.md`](../shared-references/persona-library.md), persona schema.
 - [`shared-references/verification-protocols.md`](../shared-references/verification-protocols.md), verification table.
 - [`shared-references/brand-voice-protocol.md`](../shared-references/brand-voice-protocol.md), anti-AI-slop layer.
+- [`shared-references/report-model.md`](../shared-references/report-model.md), HTML report contract.

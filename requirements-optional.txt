@@ -1,0 +1,4 @@
+# Optional dependencies for non-stdlib tool features.
+# Core verification and state tools use the Python standard library only.
+Jinja2>=3.1.0        # HTML run reports (tools/generate_run_report.py)
+python-pptx>=0.6.21  # In-place .pptx slide writer (tools/edit_pptx.py)

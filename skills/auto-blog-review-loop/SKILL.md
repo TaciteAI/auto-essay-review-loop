@@ -17,6 +17,7 @@ debate protocol, and reviewer-memory rules are defined in:
 - [`shared-references/verification-protocols.md`](../shared-references/verification-protocols.md) — blog hard checks
 - [`shared-references/brand-voice-protocol.md`](../shared-references/brand-voice-protocol.md) — voice drift detection
 - [`shared-references/output-manifest.md`](../shared-references/output-manifest.md) — manifest logging
+- [`shared-references/report-model.md`](../shared-references/report-model.md) — HTML report contract
 
 This file documents only what is **blog-specific**: which personas to load,
 which verifications to run, the exact Codex MCP call shape, and termination
@@ -100,7 +101,7 @@ The persona consensus check runs but cannot override a hard-check failure.
    - Missing / `completed` / stale (>24h) → fresh start
    - In-progress within 24h, `draft_mtime_hash` matches → resume from `round + 1`
    - In-progress, `draft_mtime_hash` mismatch → warn user, ask to restart
-4. Create `review-stage/`, `traces/blog/{YYYYMMDD_HHMMSS}_run{NN}/` (NN = next sequential run number).
+4. Create `review-stage/`, `traces/blog/{YYYYMMDD_HHMMSS}_run{NN}/` (NN = next sequential run number), and initialize `review-stage/RUN.json` (`bash tools/run.sh init_review_run.py init --skill=blog --draft="$DRAFT_PATH" --trace-dir="$TRACE_DIR"`).
 5. Load all four persona files. Validate YAML frontmatter (`name`, `format=blog`, `schema_version=1`, `weight`, `veto`, `requires_verification`).
 6. If `--brand-voice=PATH` or `BRAND_VOICE.md` exists in project root, load it. Inject into every persona system prompt under `## Brand Voice Context`.
 7. Resolve `target-icp` configuration:
@@ -299,11 +300,12 @@ Increment round → back to Phase A.
 
 When the loop ends (consensus reached OR `round > MAX_ROUNDS` OR user `stop`):
 
-1. Set `REVIEW_STATE.json` `status: completed`.
+1. Set `REVIEW_STATE.json` `status: completed` (with `outcome: "approved"` or `"rejected"`).
 2. Write final summary to `AUTO_REVIEW.md` (score progression table across rounds).
-3. Copy approved draft → `review-stage/blog_approved_{YYYYMMDD_HHMMSS}.md`.
-4. Update `MANIFEST.md` with the approval row.
-5. If hit MAX_ROUNDS without consensus, list remaining blockers per persona with effort estimates and ask the user: continue manually / pivot framing / accept as-is.
+3. If approved, copy approved draft → `review-stage/blog_approved_{YYYYMMDD_HHMMSS}.md`.
+4. Finalize `RUN.json` (`bash tools/run.sh init_review_run.py finalize --status=approved|rejected [--approved-file=...]`) and generate the HTML report (`bash tools/run.sh generate_run_report.py review-stage || true`).
+5. Update `MANIFEST.md` with the approval/termination row.
+6. If hit MAX_ROUNDS without consensus, list remaining blockers per persona with effort estimates and ask the user: continue manually / pivot framing / accept as-is.
 
 ## Voice-drift handling
 

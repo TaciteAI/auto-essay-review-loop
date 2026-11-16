@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src {{ script_csp_hash }}; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ run.skill }} · {{ run.campaign }} · {{ run.run_id }}</title>
   {% if run.status == 'in_progress' %}
@@ -9,14 +10,17 @@
   {% endif %}
   {% include '_css.html.j2' %}
 </head>
-<body>
+<body data-run-key="{{ run.skill }}:{{ run.run_id }}">
 {% set ready_items = run.items|selectattr('status', 'equalto', 'approved')|list %}
 {% set progress_items = run.items|rejectattr('status', 'equalto', 'approved')|list %}
 {% set ready_count = ready_items|length %}
 {% set progress_count = progress_items|length %}
 {% set rejected_count = run.rejected_items|length %}
-{% set funnel_max = run.funnel[0][1] if run.funnel else 1 %}
-{% if funnel_max == 0 %}{% set funnel_max = 1 %}{% endif %}
+{% set fns = namespace(max_val=1) %}
+{% for _, fcount in run.funnel %}
+  {% if fcount > fns.max_val %}{% set fns.max_val = fcount %}{% endif %}
+{% endfor %}
+{% set funnel_max = fns.max_val %}
 {% set is_outbound = run.skill == 'linkedin-outbound' %}
 
 <header>
@@ -36,7 +40,11 @@
   {% elif run.status == 'stalled' %}
   <div class="banner banner-warn" role="status">
     <strong>⚠ No state changes recently</strong>
+    {% if is_outbound %}
     <p>The pipeline may have crashed. Check prospect_state.jsonl and MCP availability.</p>
+    {% else %}
+    <p>The review loop may have stopped or detected mid-loop edits. Check REVIEW_STATE.json and MCP availability.</p>
+    {% endif %}
   </div>
   {% elif run.status == 'partial' %}
   <div class="banner banner-warn" role="status">
@@ -60,7 +68,7 @@
 {% if ready_count > 0 or progress_count > 0 or rejected_count > 0 %}
 <div class="run-summary" role="status" aria-live="polite">
   {% if ready_count > 0 %}
-  <strong>{{ ready_count }} ready to send</strong>{% if progress_count > 0 or rejected_count > 0 %} · {% endif %}
+  <strong>{% if is_outbound %}{{ ready_count }} ready to send{% else %}{{ ready_count }} approved{% endif %}</strong>{% if progress_count > 0 or rejected_count > 0 %} · {% endif %}
   {% endif %}
   {% if progress_count > 0 %}
   {{ progress_count }} in review{% if rejected_count > 0 %} · {% endif %}
@@ -101,11 +109,15 @@
       aria-label="Funnel: {% for stage, count in run.funnel %}{{ stage }} {{ count }}{% if not loop.last %}, {% endif %}{% endfor %}"
     >
       {% for stage, count in run.funnel %}
-      {% set pct = (count * 100 / funnel_max)|round(0, 'floor') %}
-      {% if pct < 1 and count > 0 %}{% set pct = 1 %}{% endif %}
-      <div class="funnel-segment" style="flex: {{ count }} 1 0; min-width: {{ pct }}%;" title="{{ stage }}: {{ count }}">
-        {% if count > 0 and pct >= 8 %}
-        <span class="funnel-segment-label">{{ count }}</span>
+      {% set raw_pct = (count * 100 / funnel_max)|round(0, 'floor') %}
+      {% set pct = 100 if raw_pct > 100 else (1 if raw_pct < 1 and count > 0 else raw_pct) %}
+      <div class="funnel-track" title="{{ stage }}: {{ count }}">
+        {% if count > 0 %}
+        <div class="funnel-segment" style="width: {{ pct }}%;">
+          {% if pct >= 8 %}
+          <span class="funnel-segment-label">{{ stage }}: {{ count }}</span>
+          {% endif %}
+        </div>
         {% endif %}
       </div>
       {% endfor %}
@@ -187,7 +199,8 @@
   {% set lr = item.rounds[-1] if item.rounds else none %}
   {% set st = item.status|lower %}
   {% set channel = item.metadata.get('channel', '') %}
-  {% set profile_url = item.metadata.get('profile_url') or item.metadata.get('profileUrl') or item.metadata.get('linkedin_url') %}
+  {% set raw_url = item.metadata.get('profile_url') or item.metadata.get('profileUrl') or item.metadata.get('linkedin_url') or '' %}
+  {% set profile_url = raw_url if (raw_url.startswith('https://') or raw_url.startswith('http://')) else '' %}
   {% set company = item.metadata.get('company', item.subtitle) %}
   {% set display_message = item.final_message or (lr.message if lr else '') %}
   {% set msg_len = display_message|length if display_message else 0 %}
@@ -238,15 +251,6 @@
           {% elif profile_url and is_outbound %}
           <a class="btn-link" href="{{ profile_url }}">Open LinkedIn ↗</a>
           {% endif %}
-          {% if st == 'rejected' and item.metadata.get('retry_cli') %}
-          <button
-            type="button"
-            class="btn-copy"
-            data-copy-text="{{ item.metadata.retry_cli }}"
-            data-copy-slug="{{ item.slug }}-retry"
-            aria-label="Copy retry command for {{ item.title }}"
-          >Copy retry command</button>
-          {% endif %}
         </div>
         {% if item.next_step_cta %}
         <p class="cta-text">{{ item.next_step_cta }}</p>
@@ -267,7 +271,7 @@
       {% endif %}
 
       <section class="card-section" aria-labelledby="profile-{{ item.slug }}">
-        <div class="label" id="profile-{{ item.slug }}">Profile</div>
+        <div class="label" id="profile-{{ item.slug }}">{% if is_outbound %}Profile{% else %}Artifact{% endif %}</div>
         <p class="profile-line">
           <strong>{{ item.title }}</strong>
           {% if item.subtitle %} · {{ item.subtitle }}{% endif %}
@@ -287,7 +291,7 @@
         <div class="label" id="fit-{{ item.slug }}">Fit (qualification)</div>
         <p class="profile-line">
           {% if fit_score %}score {{ fit_score }}/10{% endif %}
-          {% if fit_detail %} — {{ fit_detail }}{% endif %}
+          {% if fit_score and fit_detail %} — {% endif %}{% if fit_detail %}{{ fit_detail }}{% endif %}
         </p>
       </section>
       {% endif %}
@@ -338,37 +342,31 @@
       </section>
       {% endif %}
 
-      {% if item.rounds|length >= 2 %}
-      {% set first_round = item.rounds[0] %}
-      {% set last_round = item.rounds[-1] %}
-      {% if first_round.message != last_round.message or item.metadata.get('diff_html') %}
+      {% set msg_rounds = item.rounds|selectattr('message')|list %}
+      {% if msg_rounds|length >= 2 %}
+      {% set first_round = msg_rounds[0] %}
+      {% set last_round = msg_rounds[-1] %}
+      {% if first_round.message != last_round.message %}
       <details class="nested-details card-section">
         <summary>Round diff ({{ first_round.n }} → {{ last_round.n }})</summary>
         <div class="nested-body round-diff">
-          {% if item.metadata.get('diff_html') %}
-          {{ item.metadata.diff_html|safe }}
-          {% else %}
-          {% set old_lines = first_round.message.splitlines() %}
-          {% set new_lines = last_round.message.splitlines() %}
-          <pre>{% for line in old_lines -%}
-{%- if line not in new_lines -%}
+          <pre>{% for op, line in diff_lines(first_round.message, last_round.message) -%}
+{%- if op == 'del' -%}
 <span class="diff-line diff-del">- {{ line }}</span>
+{%- elif op == 'add' -%}
+<span class="diff-line diff-add">+ {{ line }}</span>
 {%- else -%}
 <span class="diff-line diff-ctx">  {{ line }}</span>
 {%- endif -%}
-{%- endfor -%}
-{%- for line in new_lines -%}
-{%- if line not in old_lines -%}
-<span class="diff-line diff-add">+ {{ line }}</span>
-{%- endif -%}
 {%- endfor -%}</pre>
-          {% endif %}
         </div>
       </details>
       {% endif %}
       {% endif %}
 
-      {% if item.rounds %}
+      {% set any_traces = namespace(found=false) %}
+      {% for rnd in item.rounds %}{% if rnd.traces %}{% set any_traces.found = true %}{% endif %}{% endfor %}
+      {% if any_traces.found %}
       <details class="nested-details card-section">
         <summary>Persona traces</summary>
         <div class="nested-body">
@@ -413,7 +411,7 @@
       {% else %}
       <p><strong>Nothing approved yet.</strong> {{ progress_count }} item(s) still in review.</p>
       {% endif %}
-      {% else %}
+      {% elif is_outbound %}
       {% set enriched_total = run.funnel[0][1] if run.funnel else rejected_count %}
       <p><strong>0 prospects approved out of {{ enriched_total }} enriched.</strong></p>
       {% if run.rejection_patterns %}
@@ -427,6 +425,13 @@
       <p class="hint">→ 03_qualification/rejected_prospects.json</p>
       {% else %}
       <p class="hint">No approved messages yet.</p>
+      {% endif %}
+      {% else %}
+      <p><strong>0 items approved.</strong></p>
+      {% if rejected_count > 0 %}
+      <p class="hint">Review the rejection reasons and verification checks below.</p>
+      {% else %}
+      <p class="hint">No approved drafts yet.</p>
       {% endif %}
       {% endif %}
     </div>

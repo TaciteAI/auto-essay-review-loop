@@ -80,9 +80,15 @@ def persona_scores(ready: bool = True) -> dict:
 
 
 def build_happy(base: Path) -> None:
+    saved_golden: str | None = None
+    golden_path = base / "expected_report.html"
+    if golden_path.is_file():
+        saved_golden = golden_path.read_text(encoding="utf-8")
     if base.exists():
         shutil.rmtree(base)
     base.mkdir(parents=True)
+    if saved_golden is not None:
+        golden_path.write_text(saved_golden, encoding="utf-8")
 
     write_json(
         base / "RUN.json",
@@ -109,12 +115,21 @@ def build_happy(base: Path) -> None:
     write_json(base / "02_enrichment" / "enriched_profiles.normalized.json", profiles)
 
     qualified = [
-        {"profile_slug": "example-founder", "score": 8, "reasonMatchedIcp": "Founder; B2B SaaS ICP match", "evidence": ["Founder"]},
-        {"profile_slug": "example-rejected", "score": 7, "reasonMatchedIcp": "CEO match", "evidence": ["CEO"]},
-        {"profile_slug": "example-progress", "score": 8, "reasonMatchedIcp": "Founder match", "evidence": ["Founder"]},
+        {"profile_slug": "example-founder", "fitScore": 8, "reasonMatchedIcp": "Founder; B2B SaaS ICP match", "evidence": ["Founder"]},
+        {"profile_slug": "example-rejected", "fitScore": 7, "reasonMatchedIcp": "CEO match", "evidence": ["CEO"]},
+        {"profile_slug": "example-progress", "fitScore": 8, "reasonMatchedIcp": "Founder match", "evidence": ["Founder"]},
     ]
     write_json(base / "03_qualification" / "qualified_prospects.json", qualified)
-    write_json(base / "03_qualification" / "rejected_prospects.json", [])
+    write_json(
+        base / "03_qualification" / "rejected_prospects.json",
+        [
+            {
+                "profileUrl": "https://www.linkedin.com/in/qual-only/",
+                "profile_slug": "qual-only",
+                "disqualifiers": ["no B2B SaaS signal in headline"],
+            }
+        ],
+    )
 
     approved_msg = "Hi Chris, your remote staffing work at Amiara caught my eye. Open to a 10-min call next week?"
     rejected_msg = "Hi Alex — generic pitch that failed spam-filter."
@@ -123,17 +138,20 @@ def build_happy(base: Path) -> None:
     write_jsonl(
         base / "04_messages" / "candidate_messages.jsonl",
         [
-            message_row("example-founder", "Chris", approved_msg),
-            message_row("example-rejected", "Alex", rejected_msg),
+            message_row("example-founder", "Chris", approved_msg, round_n=3),
+            message_row("example-rejected", "Alex", rejected_msg, round_n=3),
             message_row("example-progress", "Sam", progress_msg, round_n=2),
         ],
     )
-    for slug, first, msg in [
-        ("example-founder", "Chris", approved_msg),
-        ("example-rejected", "Alex", rejected_msg),
-        ("example-progress", "Sam", progress_msg),
+    for slug, first, msg, rnd in [
+        ("example-founder", "Chris", approved_msg, 3),
+        ("example-rejected", "Alex", rejected_msg, 3),
+        ("example-progress", "Sam", progress_msg, 2),
     ]:
-        write_json(base / "04_messages" / "per_prospect" / f"{slug}_message.json", message_row(slug, first, msg))
+        write_json(
+            base / "04_messages" / "per_prospect" / f"{slug}_message.json",
+            message_row(slug, first, msg, round_n=rnd),
+        )
 
     write_json(base / "05_verification" / "example-founder_verify.json", verify_json("example-founder", True))
     write_json(base / "05_verification" / "example-rejected_verify.json", verify_json("example-rejected", False))
@@ -183,23 +201,26 @@ def build_happy(base: Path) -> None:
     (trace_dir / "persona-target-customer-round-3.prompt.txt").write_text(prompt, encoding="utf-8")
     (trace_dir / "persona-target-customer-round-3.response.txt").write_text(response, encoding="utf-8")
 
-    xss_profile = profile("example-xss", "Eve", "Evil", "<script>alert(1)</script> CEO")
-    write_json(base / "02_enrichment" / "enriched_profiles.normalized.json", profiles)  # no xss in happy
+
+def _copy_without_golden(src: Path, dest: Path) -> None:
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(
+        src,
+        dest,
+        ignore=shutil.ignore_patterns("expected_report.html", "report.html"),
+    )
 
 
 def clone_partial(src: Path, dest: Path) -> None:
-    if dest.exists():
-        shutil.rmtree(dest)
-    shutil.copytree(src, dest)
+    _copy_without_golden(src, dest)
     exports = dest / "06_exports"
     if exports.exists():
         shutil.rmtree(exports)
 
 
 def clone_in_progress(src: Path, dest: Path) -> None:
-    if dest.exists():
-        shutil.rmtree(dest)
-    shutil.copytree(src, dest)
+    _copy_without_golden(src, dest)
     run = json.loads((dest / "RUN.json").read_text(encoding="utf-8"))
     run["status"] = "in_progress"
     run.pop("completed_at", None)
@@ -207,9 +228,7 @@ def clone_in_progress(src: Path, dest: Path) -> None:
 
 
 def clone_completed(src: Path, dest: Path) -> None:
-    if dest.exists():
-        shutil.rmtree(dest)
-    shutil.copytree(src, dest)
+    _copy_without_golden(src, dest)
     run = json.loads((dest / "RUN.json").read_text(encoding="utf-8"))
     run["status"] = "completed"
     run["completed_at"] = "2026-05-13T15:00:00Z"
@@ -225,6 +244,7 @@ def build_essay_happy(base: Path) -> None:
         {
             "schema_version": 2,
             "skill": "essay",
+            "dispatched_format": "blog",
             "run_id": "essay-happy",
             "campaign_name": "why-i-build",
             "status": "completed",
@@ -237,7 +257,15 @@ def build_essay_happy(base: Path) -> None:
     (base / "AUTO_REVIEW.md").write_text("# Auto Review\n\nRound 1 passed.\n", encoding="utf-8")
     write_json(
         base / "REVIEW_STATE.json",
-        {"format": "essay", "round": 2, "status": "approved", "timestamp": "2026-05-13T10:00:00Z"},
+        {
+            "format": "blog",
+            "round": 2,
+            "status": "completed",
+            "outcome": "approved",
+            "last_scores": {"h2-skimmer": 8, "mobile-first-reader": 8, "seo-skeptic": 7, "target-icp": 8},
+            "last_verdicts": {"h2-skimmer": "ready", "mobile-first-reader": "ready", "seo-skeptic": "ready", "target-icp": "ready"},
+            "timestamp": "2026-05-13T10:00:00Z",
+        },
     )
 
 

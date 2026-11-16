@@ -49,6 +49,26 @@ check). Failures are reported as hard rejections in the round's
 | Unit economics presence | inline (regex for CAC/LTV/payback) | At least 2 of {CAC, LTV, payback, gross margin, churn} mentioned with numbers |
 | Financial completeness | inline | 12-month and 3-year projections, named line items |
 
+### Application
+
+| Check | Tool | Pass criteria |
+|-------|------|---------------|
+| Questions found | `tools/verify_application.py` | At least one `## Q:` level-2 heading present |
+| All answers present | `tools/verify_application.py` | Every question has ≥10 non-whitespace characters |
+| Within length limits | `tools/verify_application.py` | Every `[max=N chars|words]` limit respected |
+| First sentence not restate | `tools/verify_application.py` | Opening sentence does not parrot the question prompt |
+
+### CV / Resume
+
+| Check | Tool | Pass criteria |
+|-------|------|---------------|
+| Page estimate | `tools/verify_cv.py` | Word count within `--target-pages` ± 20% (~475 words/page) |
+| Action verb first | `tools/verify_cv.py` | ≥80% of experience bullets open with a strong action verb |
+| Quantified bullets | `tools/verify_cv.py` | ≥50% of experience bullets include a numeric metric |
+| Cliché density | `tools/verify_cv.py` | ≤2 resume clichés per 1,000 words |
+| Date format consistency | `tools/verify_cv.py` | Uniform date style across role headers; no `"till"`/`"until"` |
+| Tense consistency | `tools/verify_cv.py` | Past roles use past tense; current role may use present |
+
 ### Slides
 
 Supports both markdown slides (Marp / Slidev / reveal.js convention) and `.pptx` input. Verification is stdlib-only — no `python-pptx` dependency for parsing. The optional v0.2 round-trip writer (`tools/edit_pptx.py`) does require `python-pptx`; see "Round-trip editing" below.
@@ -79,7 +99,7 @@ unchanged. This keeps the loop working on Windows installs where only the
 ```bash
 # Phase B.7 in a format skill
 bash tools/verify_links.sh review-stage/draft.md > review-stage/verify_links.json
-bash tools/run.sh count_chars.py review-stage/draft.md --format=social > review-stage/count_chars.json
+bash tools/run.sh count_chars.py review-stage/draft.txt --format="$PLATFORM" > review-stage/count_chars.json
 bash tools/run.sh market_size_check.py review-stage/draft.md > review-stage/market_size.json
 ```
 
@@ -88,16 +108,19 @@ the JSON and merge results into the round's `AUTO_REVIEW.md` entry.
 
 ## JSON output schema (all tools)
 
+Every verifier emits a single JSON object on `stdout` (even on argument or file-read errors, which exit `2` with `passed: false`, `checks: []`, and an `error` field). Completed runs satisfy `passed == all(c["passed"] for c in checks)`; non-blocking advisory warnings set `"passed": true, "warning": true` on the check row while recording the advisory label in `"flags"`.
+
 ```json
 {
   "tool": "verify_links",
-  "timestamp": "2026-04-28T10:00:00",
+  "timestamp": "2026-04-28T10:00:00Z",
   "input_file": "review-stage/draft.md",
   "passed": false,
   "checks": [
-    {"name": "url_https_example_com", "passed": true, "detail": "200 OK"},
-    {"name": "url_dead_link_example_com", "passed": false, "detail": "404 Not Found"}
+    {"name": "url_example_com", "passed": true, "detail": "200 OK (https://example.com/)"},
+    {"name": "url_dead_link_example", "passed": false, "detail": "HTTP 404 (https://dead-link.example/)"}
   ],
+  "flags": ["broken_link"],
   "summary": "1 of 2 links broken"
 }
 ```

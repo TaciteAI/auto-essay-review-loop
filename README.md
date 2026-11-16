@@ -132,11 +132,12 @@ your draft over time.
   harness that supports skills + MCP)
 - Codex MCP set up — see [docs/BACKEND_CONFIG.md](docs/BACKEND_CONFIG.md)
 - Codex configured for `gpt-5.4` with `model_reasoning_effort: medium`
+- Python 3.10+ (core verifiers are stdlib-only; optional `pip install -r requirements-optional.txt` installs `Jinja2` for HTML run reports and `python-pptx` for `.pptx` round-trip editing)
 
 ### Install
 
 ```bash
-git clone https://github.com/your-handle/auto-essay-review-loop.git
+git clone https://github.com/TaciteAI/auto-essay-review-loop.git
 mkdir -p ~/.claude/skills/
 cp -r auto-essay-review-loop/skills/* ~/.claude/skills/
 ```
@@ -165,6 +166,9 @@ claude
 review-stage/
 ├── blog_approved.md                  # alias to latest approved draft
 ├── blog_approved_20260428_103401.md  # timestamped audit version
+├── report.html                       # self-contained HTML run report
+├── index.html                        # cross-run HTML dashboard
+├── RUN.json                          # run manifest
 ├── AUTO_REVIEW.md                    # cumulative round-by-round log
 ├── REVIEWER_MEMORY.md                # per-persona suspicions (hard/nightmare)
 ├── REVIEW_STATE.json                 # state for crash recovery
@@ -206,14 +210,27 @@ reader — not "a generic VC" or "an SEO expert."
 
 ### LinkedIn (`personas/linkedin/`)
 
+LinkedIn selects one of two 4-persona panels via `--intent=career|thought-leadership`:
+
+**Career panel** (`--intent=career`, default):
+
 | Persona | What they do |
 |---------|--------------|
-| `executive-recruiter` | Hiring manager. Would they DM you? |
+| `executive-recruiter` | Hiring manager. Would they DM you? (`would_engage` gatekeeper) |
 | `cynical-scroller` | Sees through "broetry" and humble-brags. |
 | `growth-hacker` | Measures hook strength + engagement bait quality. |
 | `target-icp` | Your actual audience (configurable). |
 
-**Termination:** ≥75% personas score ≥6/10 AND `executive-recruiter` says "would engage" AND verification passes.
+**Thought-leadership panel** (`--intent=thought-leadership`, op-eds / civic warnings / analysis):
+
+| Persona | What they do |
+|---------|--------------|
+| `op-ed-editor` | Senior opinion editor. Would they run this? (`would_run` gatekeeper) |
+| `general-reader` | Intelligent non-specialist reader the argument is for. |
+| `domain-critic` | Sympathetic field expert; demands accuracy, not both-sides balance. |
+| `persuadable-skeptic` | Reader who does not already agree; did it move them? |
+
+**Termination:** ≥75% personas score ≥6/10 AND the active intent's gatekeeper passes (`executive-recruiter.would_engage == true` for `career`, `op-ed-editor.would_run == true` for `thought-leadership`) AND verification passes (`char_count`, `link_count`, `hashtag_count`, `hook_length`).
 
 ### Business plan (`personas/business-plan/`)
 
@@ -316,6 +333,24 @@ Approval-first outbound: campaign JSON in (ICP + offer + LinkedIn profile URLs),
 ```
 
 Different shape from the umbrella because the workflow is a pipeline, not a single-document review. See [`skills/auto-linkedin-outbound-loop/SKILL.md`](skills/auto-linkedin-outbound-loop/SKILL.md) for the full contract.
+
+### Market research (`market-research`)
+
+One-shot external evidence gathering (competitors, sizing citations, customer pain signals, pricing benchmarks) synthesized into `market-research/MARKET_RESEARCH.md` and validated via [`tools/market_research_fetch.py`](tools/market_research_fetch.py). Consumed automatically as `<MARKET_DATA>` by `auto-business-plan-review-loop` when present.
+
+```
+/market-research "developer-facing AI code review tools" -- icp: "VP Eng at 50–500 person SaaS"
+/market-research ./BUSINESS_PLAN.md -- depth: balanced
+```
+
+### HTML run reports (`tools/generate_run_report.py`)
+
+Self-contained, offline-readable `report.html` per run plus a cross-run `review-stage/index.html` dashboard (requires optional `Jinja2` from `requirements-optional.txt`):
+
+```bash
+bash tools/run.sh generate_run_report.py review-stage/outbound/runs/<run_id>
+bash tools/run.sh generate_run_report.py --index
+```
 
 ## Example output
 
@@ -432,18 +467,24 @@ auto-essay-review-loop/
 │   ├── auto-application-review-loop/
 │   ├── auto-cv-review-loop/
 │   ├── auto-slides-review-loop/
-│   └── shared-references/          # loop contract, persona schema, etc.
+│   ├── auto-linkedin-outbound-loop/ # sibling: cold-outbound pipeline
+│   ├── market-research/            # sibling: external market fact base
+│   └── shared-references/          # loop contract, persona schema, report model
 ├── personas/
 │   ├── blog/
 │   ├── social/
 │   ├── linkedin/
+│   ├── linkedin-outbound/
 │   ├── business-plan/
 │   ├── application/
 │   ├── cv/
 │   └── slides/
-├── tools/                          # verification scripts
+├── tools/                          # verification, state, and report scripts
+│   └── report_adapters/            # per-skill HTML report adapters
 ├── templates/
-│   └── BRAND_VOICE.template.md
+│   ├── BRAND_VOICE.template.md
+│   ├── BUSINESS_PLAN.template.md
+│   └── report/                     # Jinja2 HTML report templates
 ├── tests/
 │   ├── fixtures/                   # known-good and known-bad drafts
 │   └── run_tests.sh

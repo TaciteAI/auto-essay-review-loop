@@ -442,6 +442,7 @@ def build_result(*, input_file: str, text: str, target_pages: float) -> dict:
         "input_file": input_file,
         "passed": passed,
         "checks": checks,
+        "flags": failed_names,
         "summary": summary,
         "metrics": {
             "word_count": word_count,
@@ -477,7 +478,7 @@ def parse_args(argv: list[str]) -> tuple[str, float]:
     return draft_path, target_pages
 
 
-def emit_error(input_file: str, summary: str, exc_name: str) -> None:
+def emit_error(input_file: str, summary: str, exc_name: str, flag: str = "input_error") -> None:
     err = {
         "tool": TOOL_NAME,
         "schema_version": SCHEMA_VERSION,
@@ -485,6 +486,7 @@ def emit_error(input_file: str, summary: str, exc_name: str) -> None:
         "input_file": input_file,
         "passed": False,
         "checks": [],
+        "flags": [flag],
         "summary": summary,
         "error": exc_name,
     }
@@ -496,18 +498,18 @@ def main(argv: list[str]) -> int:
     try:
         draft_path, target_pages = parse_args(argv)
     except (ValueError, SystemExit) as exc:
-        emit_error(argv[1] if len(argv) > 1 else "", str(exc).strip() or "argument error", type(exc).__name__)
+        emit_error(argv[1] if len(argv) > 1 else "", str(exc).strip() or "argument error", type(exc).__name__, "argument_error")
         return 2
 
     p = Path(draft_path)
     if not p.exists():
-        emit_error(draft_path, f"input file not found: {draft_path}", "FileNotFoundError")
+        emit_error(draft_path, f"input file not found: {draft_path}", "FileNotFoundError", "file_not_found")
         return 2
 
     try:
         text = p.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError) as exc:
-        emit_error(draft_path, f"could not read draft: {exc}", type(exc).__name__)
+        emit_error(draft_path, f"could not read draft: {exc}", type(exc).__name__, "file_read_error")
         return 2
 
     try:

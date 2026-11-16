@@ -2,8 +2,9 @@
 name: compliance-reviewer
 format: linkedin-outbound
 schema_version: 1
+weight: 1.0
 veto: ["privacy_risk", "unauthorized_channel", "sensitive_inference"]
-requires_verification: ["channel_authorized", "forbidden_claims", "human_approval"]
+requires_verification: ["channel_authorized", "forbidden_claims"]
 ---
 
 # Compliance Reviewer

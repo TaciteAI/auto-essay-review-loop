@@ -337,15 +337,18 @@ Every reviewer call writes to `traces/business-plan/{date}_run{NN}/persona-{name
 
 ## Termination output
 
+On start (before Round 1), initialize `review-stage/RUN.json` via `bash tools/run.sh init_review_run.py init --skill=business-plan --draft="$PLAN_PATH" --trace-dir="$TRACE_DIR"`.
+
 On positive termination, write:
 
 - `review-stage/business-plan_approved_{timestamp}.md` (copy of approved draft)
 - `review-stage/AUTO_REVIEW.md` final summary (score progression table, last-round per-persona verdicts, verification log)
-- `review-stage/REVIEW_STATE.json` with `status: "completed"`
+- `review-stage/REVIEW_STATE.json` with `status: "completed"` and `outcome: "approved"`
+- Finalize `RUN.json` (`bash tools/run.sh init_review_run.py finalize --status=approved --approved-file=...`) and generate `review-stage/report.html` (`bash tools/run.sh generate_run_report.py review-stage || true`)
 
 On `MAX_ROUNDS` termination without passing, write:
 
-- The same artifacts, plus a `## Blockers` section in `AUTO_REVIEW.md` listing each unresolved persona objection with: (a) the specific weakness, (b) why it wasn't auto-fixable, (c) estimated effort to address manually, (d) recommendation (`continue manually` / `pivot framing` / `accept and ship anyway`).
+- The same state/review artifacts (with `outcome: "rejected"`, `init_review_run.py finalize --status=rejected`, and `generate_run_report.py review-stage || true`), plus a `## Blockers` section in `AUTO_REVIEW.md` listing each unresolved persona objection with: (a) the specific weakness, (b) why it wasn't auto-fixable, (c) estimated effort to address manually, (d) recommendation (`continue manually` / `pivot framing` / `accept and ship anyway`).
 
 ## Test fixtures
 
@@ -364,4 +367,4 @@ Two reference plans live in [tests/fixtures/business-plan/](../../tests/fixtures
 
 ---
 
-See also: [loop-contract.md](../shared-references/loop-contract.md), [reviewer-independence.md](../shared-references/reviewer-independence.md), [persona-library.md](../shared-references/persona-library.md), [verification-protocols.md](../shared-references/verification-protocols.md), [brand-voice-protocol.md](../shared-references/brand-voice-protocol.md).
+See also: [loop-contract.md](../shared-references/loop-contract.md), [reviewer-independence.md](../shared-references/reviewer-independence.md), [persona-library.md](../shared-references/persona-library.md), [verification-protocols.md](../shared-references/verification-protocols.md), [brand-voice-protocol.md](../shared-references/brand-voice-protocol.md), [report-model.md](../shared-references/report-model.md).

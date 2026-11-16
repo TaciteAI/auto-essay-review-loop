@@ -2,7 +2,8 @@
 (function () {
   "use strict";
 
-  var STORAGE_KEY = "auto-review-report-copied";
+  var runKey = (document.body && document.body.getAttribute("data-run-key")) || "default";
+  var STORAGE_KEY = "auto-review-report-copied:" + runKey;
 
   function readCopiedSlugs() {
     try {
@@ -132,7 +133,13 @@
     if (!hash || hash.indexOf("#prospect-") !== 0) {
       return;
     }
-    var card = document.querySelector(hash);
+    var targetId = hash.slice(1);
+    try {
+      targetId = decodeURIComponent(targetId);
+    } catch (e) {
+      return;
+    }
+    var card = document.getElementById(targetId);
     if (card && card.tagName === "DETAILS") {
       card.open = true;
       if (card.scrollIntoView) {

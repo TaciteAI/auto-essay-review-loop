@@ -127,7 +127,7 @@ Follow Phases A–E from [`loop-contract.md`](../shared-references/loop-contract
 
 ### Phase 0 — backend preflight
 
-Before round 1, resolve `INTENT` (see [Context](#context-arguments)) and confirm the reviewer backend is alive — do not start a multi-round loop against a dead backend.
+Before round 1, resolve `INTENT` (see [Context](#context-arguments)), initialize `review-stage/RUN.json` (`bash tools/run.sh init_review_run.py init --skill=linkedin --draft="$DRAFT_PATH" --trace-dir="$TRACE_DIR"`), and confirm the reviewer backend is alive — do not start a multi-round loop against a dead backend.
 
 1. Make one tiny throwaway `mcp__codex__codex` call (e.g., "reply OK"). If it returns, use `codex-mcp` for the run.
 2. If it fails (e.g., `401` / dead OAuth refresh token), fall back to `codex-cli` and tell the user once. Recovery options, in order: (a) `claude mcp list` to confirm `codex` is registered and restart it; (b) re-auth Codex (`codex login`); (c) if the OAuth session is unrecoverable but an API key exists, `printenv OPENAI_API_KEY | codex login --with-api-key` (back up `~/.codex/auth.json` first — this switches Codex to metered API billing).
@@ -250,8 +250,8 @@ On stop (approved or MAX_ROUNDS):
 
 1. Set `status: completed` in `REVIEW_STATE.json`.
 2. Final summary in `AUTO_REVIEW.md`: per-round score progression table, list of fixes applied, list of weaknesses NOT addressed (if MAX_ROUNDS hit).
-3. If approved → copy final draft to `review-stage/linkedin_approved_{timestamp}.md`.
-4. If MAX_ROUNDS without approval → present per-persona blockers and ask the user: (1) continue manually / (2) pivot framing — including **re-scoping the panel** if the gatekeeper veto looks structurally unsatisfiable for the genre (e.g., a `career` recruiter veto that never clears on an impersonal op-ed → re-run with `--intent=thought-leadership`) / (3) accept as-is. Do NOT silently approve.
+3. If approved → copy final draft to `review-stage/linkedin_approved_{timestamp}.md`, finalize `RUN.json` (`bash tools/run.sh init_review_run.py finalize --status=approved --approved-file=...`), and generate the HTML report (`bash tools/run.sh generate_run_report.py review-stage || true`).
+4. If MAX_ROUNDS without approval → finalize `RUN.json` (`bash tools/run.sh init_review_run.py finalize --status=rejected`), generate the HTML report (`bash tools/run.sh generate_run_report.py review-stage || true`), present per-persona blockers and ask the user: (1) continue manually / (2) pivot framing — including **re-scoping the panel** if the gatekeeper veto looks structurally unsatisfiable for the genre (e.g., a `career` recruiter veto that never clears on an impersonal op-ed → re-run with `--intent=thought-leadership`) / (3) accept as-is. Do NOT silently approve.
 
 ## LinkedIn-specific anti-patterns the personas reject
 
@@ -323,3 +323,4 @@ Every Codex MCP call is traced to `review-stage/traces/linkedin/{date}_run{NN}/p
 - [`shared-references/persona-library.md`](../shared-references/persona-library.md) — persona schema.
 - [`shared-references/verification-protocols.md`](../shared-references/verification-protocols.md) — LinkedIn verification table.
 - [`shared-references/brand-voice-protocol.md`](../shared-references/brand-voice-protocol.md) — anti-AI-slop layer.
+- [`shared-references/report-model.md`](../shared-references/report-model.md) — HTML report contract.

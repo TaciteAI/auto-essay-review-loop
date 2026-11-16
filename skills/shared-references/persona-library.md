@@ -46,6 +46,24 @@ Thought-leadership panel (op-ed / civic / analysis):
 - [target-customer](../../personas/business-plan/target-customer.md) — would they actually buy this?
 - [competitor](../../personas/business-plan/competitor.md) — incumbent CEO; how do they kill this?
 
+### Application (`personas/application/`)
+- [selection-committee-skeptic](../../personas/application/selection-committee-skeptic.md) — shortlist gatekeeper (`would_shortlist`); vetoes clichés, filler, and vague accomplishments
+- [domain-bar-raiser](../../personas/application/domain-bar-raiser.md) — target-calibrated domain expert (`job`, `yc`, `grant`, `grad-school`, etc.); vetoes smart-sounding bluffs
+- [narrative-coherence](../../personas/application/narrative-coherence.md) — cross-answer consistency auditor; catches contradictions across Q&As
+- [red-flag-detector](../../personas/application/red-flag-detector.md) — flags AI slop, evasion, cliché stacks, and unanchored numbers
+
+### CV / Resume (`personas/cv/`)
+- [recruiter-6sec-scan](../../personas/cv/recruiter-6sec-scan.md) — 6-second skim gatekeeper (`would_shortlist`); checks opening strength, quantified outcomes, and date hygiene
+- [hiring-manager-domain](../../personas/cv/hiring-manager-domain.md) — domain hiring manager; vetoes scope inflation and title-bullet mismatches
+- [ats-parser](../../personas/cv/ats-parser.md) — ATS structural/keyword parser; vetoes multi-column/table layouts and non-standard dates
+- [interview-prep-thief](../../personas/cv/interview-prep-thief.md) — adversarial interviewer; flags claims that collapse under follow-up questions
+
+### LinkedIn Outbound (`personas/linkedin-outbound/`, sibling workflow)
+- [target-customer](../../personas/linkedin-outbound/target-customer.md) — cold-prospect recipient (`would_reply`); vetoes wrong-person / irrelevant-problem outreach
+- [spam-filter](../../personas/linkedin-outbound/spam-filter.md) — anti-pitch-slap detector; vetoes creepy, mass-sent, or surveillance-toned messages
+- [sales-leader](../../personas/linkedin-outbound/sales-leader.md) — outbound VP; checks offer clarity and low-friction CTA
+- [compliance-reviewer](../../personas/linkedin-outbound/compliance-reviewer.md) — privacy, channel authorization, and protected-trait safety gate (`approved`)
+
 ### Slides (`personas/slides/`)
 
 Loaded as a four-persona panel chosen by `--scenario`:
@@ -111,7 +129,7 @@ The exact JSON schema this persona must return:
 ## Schema fields
 
 - `name` — kebab-case, must match filename
-- `format` — `blog` / `social` / `linkedin` / `business-plan` / `application` / `cv` / `slides`
+- `format` — `blog` / `social` / `linkedin` / `linkedin-outbound` / `business-plan` / `application` / `cv` / `slides`
 - `schema_version` — currently `1`
 - `weight` — used in weighted-consensus calculations (default 1.0)
 - `veto` — array of verification flags this persona auto-fails on (e.g., `vc-partner` vetoes if market_size_check returns "fantasy")

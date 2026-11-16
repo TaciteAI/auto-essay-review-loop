@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>review-stage / index</title>
   {% include '_css.html.j2' %}
@@ -14,6 +15,7 @@
     .row-bad { border-left: 3px solid var(--status-bad); }
     .row-warn { border-left: 3px solid var(--status-warn); }
     .row-error { border-left: 3px solid var(--status-bad); }
+    .error-detail { margin-left: var(--space-2); color: var(--status-bad); font-size: 12px; font-family: var(--font-mono); }
     .index-empty { margin-top: var(--space-8); }
     .index-empty code { font-family: var(--font-mono); font-size: 13px; }
   </style>

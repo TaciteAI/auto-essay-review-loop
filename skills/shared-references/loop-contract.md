@@ -109,10 +109,13 @@ Rules:
 
 Run format-specific objective checks:
 
-- **Blog:** verify all external links resolve (200 OK), check H2/H3 structure, count words
-- **Social:** enforce char limits (X=280, LinkedIn-post=3000, Threads=500), check link count
-- **LinkedIn:** char limit, hashtag count, hook-length
-- **Business plan:** market-size sanity-check (TAM/SAM/SOM via web search), unit-economics presence, financial-section completeness
+- **Blog:** verify all external links resolve (200 OK), check H2/H3 structure, count words, code-fence sanity
+- **Social:** enforce char limits (X=280, Threads=500, IG=2200), link count, hashtag count, mention validity (`tools/count_chars.py`)
+- **LinkedIn:** char limit (3000), link count (≤1), hashtag count (≤5), hook length (first 2 lines ≤210 chars) (`tools/count_chars.py --format=linkedin`)
+- **Business plan:** structural section presence, market-size sanity-check (`tools/market_size_check.py`), unit-economics presence, financial-section completeness
+- **Application:** `## Q:` presence, non-empty answers, declared `[max=...]` length limits, no opening question restatement (`tools/verify_application.py`)
+- **CV / Resume:** page estimate, action-verb openers, quantified bullets %, cliché density, date & tense consistency (`tools/verify_cv.py`)
+- **Slides:** slide count, words/bullets per slide, title length & uniqueness, speaker-notes coverage, agenda/close presence, claim-title ratio (`tools/verify_slides.py`)
 
 See [verification-protocols.md](verification-protocols.md).
 
@@ -129,9 +132,12 @@ Stop when ALL of:
 | Format | Termination criteria |
 |--------|----------------------|
 | Blog | ≥75% of personas score ≥6/10 AND verdict ∈ {ready, almost} |
-| Social | All personas score ≥6/10 AND `0.8s-scroller` says "would not scroll past" |
+| Social | All personas score ≥6/10 AND `scroller-08s` (`would_scroll_past == false`) |
 | LinkedIn | ≥75% personas ≥6/10 AND the **intent gatekeeper** veto passes — career: `executive-recruiter.would_engage == true`; thought-leadership: `op-ed-editor.would_run == true`. The LinkedIn skill selects the panel + gate by `--intent` (see its SKILL.md). |
-| Business plan | All personas ≥6/10 AND `vc-partner` says "would take meeting" AND `unit-economics-skeptic` says "math holds" |
+| Business plan | All personas ≥6/10 AND `vc-partner` says `"would take meeting"` AND `unit-economics-skeptic` has `math_holds == true` |
+| Application | ≥75% personas ≥6/10 AND `selection-committee-skeptic.would_shortlist == true` AND zero `veto` flags across personas |
+| CV / Resume | ≥75% personas ≥6/10 AND `recruiter-6sec-scan.would_shortlist == true` AND zero `veto` flags across personas |
+| Slides | ≥75% personas ≥6/10 AND scenario gatekeeper passes (`pitch`: `vc-partner-skim.would_forward == true`; `academic`: `program-committee-skim.would_accept == true`; `internal`: `exec-30s-skim.titles_tell_story == true`) |
 
 ### Human Checkpoint (if enabled)
 
@@ -201,11 +207,12 @@ Then write `REVIEW_STATE.json` with current state. Increment round → back to P
 
 When loop ends:
 
-1. Set `REVIEW_STATE.json` `status: completed`
+1. Set `REVIEW_STATE.json` `status: completed` (plus `outcome: "approved"` or `"rejected"`)
 2. Write final summary to `AUTO_REVIEW.md`
-3. Copy approved draft to `review-stage/{format}_approved_{timestamp}.md`
-4. Update `MANIFEST.md` per [output-manifest.md](output-manifest.md)
-5. If stopped at MAX_ROUNDS without consensus:
+3. If approved, copy approved draft to `review-stage/{format}_approved_{timestamp}.md` (or `.txt` / `.pptx` per format)
+4. Finalize `review-stage/RUN.json` and generate `review-stage/report.html` + `review-stage/index.html` per [report-model.md](report-model.md) (`bash tools/run.sh init_review_run.py finalize ...` and `bash tools/run.sh generate_run_report.py review-stage`)
+5. Update `MANIFEST.md` per [output-manifest.md](output-manifest.md)
+6. If stopped at MAX_ROUNDS without consensus:
    - List per-persona blockers
    - Estimate effort to address each
    - Suggest: continue manually / pivot framing / accept as-is

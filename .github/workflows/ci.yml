@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  test-matrix:
+    name: Python ${{ matrix.python-version }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.13"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install optional dependencies
+        run: python -m pip install --upgrade pip -r requirements-optional.txt
+
+      - name: Run skill and persona linter
+        shell: bash
+        run: bash tools/run.sh lint_skills.py
+
+      - name: Run test suite (offline deterministic link mocks)
+        shell: bash
+        env:
+          VERIFY_LINKS_MOCK_JSON: '{"dns":{"example.com":["93.184.215.14"]},"responses":{"https://example.com/":{"status":200}}}'
+        run: bash tests/run_tests.sh
+
+      - name: Verify clean working tree after tests
+        shell: bash
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "ERROR: tests dirtied the git working tree:"
+            git status --short
+            exit 1
+          fi
+
+  stdlib-only:
+    name: Stdlib-only verification (no optional deps)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run linter & test suite without Jinja2 or python-pptx
+        shell: bash
+        env:
+          VERIFY_LINKS_MOCK_JSON: '{"dns":{"example.com":["93.184.215.14"]},"responses":{"https://example.com/":{"status":200}}}'
+        run: |
+          bash tools/run.sh lint_skills.py
+          bash tests/run_tests.sh
+          test -z "$(git status --porcelain)"

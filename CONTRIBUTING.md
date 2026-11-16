@@ -145,8 +145,11 @@ backend: what's the cost/quality/availability win over Codex MCP?
 - **YAML frontmatter:** alphabetize fields after the required ones
 - **JSON schemas:** 2-space indent, no trailing commas
 - **Bash:** `#!/usr/bin/env bash`, `set -euo pipefail`, works on Git Bash
-- **Python:** Python 3.10+, no external deps unless absolutely required
-  (the verification tools are stdlib-only by policy)
+- **Python:** Python 3.10+, stdlib-only for all verification and state tools;
+  optional dependencies are isolated to `requirements-optional.txt` (`Jinja2`
+  for `tools/generate_run_report.py` HTML reports and `python-pptx` for
+  `tools/edit_pptx.py` `.pptx` round-trip editing, both guarded with structured
+  JSON error output when absent)
 
 ## What we will NOT merge
 

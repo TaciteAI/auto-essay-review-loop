@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-s/JxTBic+HDbKxw/M4g8wPwQH5LDUg9afYZYZI2V4YY='; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>linkedin-outbound · outbound-happy · 20260513_141200_outbound-happy</title>
   
@@ -24,6 +25,7 @@
   --status-busy: #2a6db3;
   --status-busy-bg: #e7f0fa;
   --code-bg: #f4f4f4;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --space-0: 0;
   --space-1: 4px;
   --space-2: 8px;
@@ -193,11 +195,17 @@ header {
 
 .funnel-bars {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.funnel-track {
+  display: flex;
   align-items: stretch;
-  gap: 1px;
   height: 14px;
   background: var(--bg-elev-2);
   border: 1px solid var(--border);
+  overflow: hidden;
 }
 
 .funnel-segment {
@@ -205,6 +213,7 @@ header {
   align-items: center;
   justify-content: flex-start;
   min-width: 2px;
+  max-width: 100%;
   background: var(--text-primary);
   padding: 0 var(--space-1);
   overflow: hidden;
@@ -440,7 +449,7 @@ a:focus {
 }
 
 .btn-copy.is-persisted::after {
-  content: " ✓ sent";
+  content: " ✓ copied";
   font-size: 11px;
 }
 
@@ -634,12 +643,19 @@ footer {
 }
 </style>
 </head>
-<body>
+<body data-run-key="linkedin-outbound:20260513_141200_outbound-happy">
 
 
 
 
 
+
+
+  
+
+  
+
+  
 
 
 
@@ -655,6 +671,15 @@ footer {
 
   
 
+  
+  <div class="banner banner-warn">
+    <strong>⚠ Warnings</strong>
+    <ul class="warnings-list">
+      
+      <li>RUN.json declares status=completed while non-terminal rows remain in prospect_state.jsonl</li>
+      
+    </ul>
+  </div>
   
 </header>
 
@@ -690,25 +715,37 @@ footer {
       
       
       
-      <div class="funnel-segment" style="flex: 3 1 0; min-width: 100.0%;" title="enriched: 3">
+      <div class="funnel-track" title="enriched: 3">
         
-        <span class="funnel-segment-label">3</span>
-        
-      </div>
-      
-      
-      
-      <div class="funnel-segment" style="flex: 3 1 0; min-width: 100.0%;" title="qualified: 3">
-        
-        <span class="funnel-segment-label">3</span>
+        <div class="funnel-segment" style="width: 100.0%;">
+          
+          <span class="funnel-segment-label">enriched: 3</span>
+          
+        </div>
         
       </div>
       
       
       
-      <div class="funnel-segment" style="flex: 1 1 0; min-width: 33.0%;" title="approved: 1">
+      <div class="funnel-track" title="qualified: 3">
         
-        <span class="funnel-segment-label">1</span>
+        <div class="funnel-segment" style="width: 100.0%;">
+          
+          <span class="funnel-segment-label">qualified: 3</span>
+          
+        </div>
+        
+      </div>
+      
+      
+      
+      <div class="funnel-track" title="approved: 1">
+        
+        <div class="funnel-segment" style="width: 33.0%;">
+          
+          <span class="funnel-segment-label">approved: 1</span>
+          
+        </div>
         
       </div>
       
@@ -762,6 +799,7 @@ footer {
   
   
   
+  
   <details class="prospect-card" id="prospect-example-founder" open>
     <summary>
       <div class="card-header-row">
@@ -798,7 +836,6 @@ footer {
           >Copy message</button>
           
           <a class="btn-link" href="https://www.linkedin.com/in/example-founder/">Open LinkedIn ↗</a>
-          
           
           
           
@@ -839,7 +876,7 @@ footer {
       <section class="card-section" aria-labelledby="fit-example-founder">
         <div class="label" id="fit-example-founder">Fit (qualification)</div>
         <p class="profile-line">
-          
+          score 8/10
            — Founder; B2B SaaS ICP match
         </p>
       </section>
@@ -936,21 +973,9 @@ footer {
 
       
       
-      
-      
-      <details class="nested-details card-section">
-        <summary>Round diff (1 → 3)</summary>
-        <div class="nested-body round-diff">
-          
-          
-          
-          <pre><span class="diff-line diff-del">- Hi Chris, your remote staffing work at Amiara caught my eye. Open to a 10-min call next week?</span></pre>
-          
-        </div>
-      </details>
-      
-      
 
+      
+      
       
       <details class="nested-details card-section">
         <summary>Persona traces</summary>
@@ -1003,6 +1028,7 @@ footer {
   
   
   
+  
   <details class="prospect-card" id="prospect-example-progress">
     <summary>
       <div class="card-header-row">
@@ -1032,7 +1058,6 @@ footer {
         <div class="cta-row">
           
           <a class="btn-link" href="https://www.linkedin.com/in/example-progress/">Open LinkedIn ↗</a>
-          
           
         </div>
         
@@ -1071,7 +1096,7 @@ footer {
       <section class="card-section" aria-labelledby="fit-example-progress">
         <div class="label" id="fit-example-progress">Fit (qualification)</div>
         <p class="profile-line">
-          
+          score 8/10
            — Founder match
         </p>
       </section>
@@ -1168,21 +1193,9 @@ footer {
 
       
       
-      
-      
-      
 
       
-      <details class="nested-details card-section">
-        <summary>Persona traces</summary>
-        <div class="nested-body">
-          
-          
-          
-          
-          
-        </div>
-      </details>
+      
       
     </div>
   </details>
@@ -1207,6 +1220,7 @@ footer {
       
         
         
+  
   
   
   
@@ -1241,15 +1255,6 @@ footer {
         <div class="cta-row">
           
           <a class="btn-link" href="https://www.linkedin.com/in/example-rejected/">Open LinkedIn ↗</a>
-          
-          
-          <button
-            type="button"
-            class="btn-copy"
-            data-copy-text="bash tools/run.sh outbound_state.py update example-rejected - --out-dir=."
-            data-copy-slug="example-rejected-retry"
-            aria-label="Copy retry command for Alex Example"
-          >Copy retry command</button>
           
         </div>
         
@@ -1288,7 +1293,7 @@ footer {
       <section class="card-section" aria-labelledby="fit-example-rejected">
         <div class="label" id="fit-example-rejected">Fit (qualification)</div>
         <p class="profile-line">
-          
+          score 7/10
            — CEO match
         </p>
       </section>
@@ -1385,34 +1390,9 @@ footer {
 
       
       
-      
-      
-      <details class="nested-details card-section">
-        <summary>Round diff (1 → 3)</summary>
-        <div class="nested-body round-diff">
-          
-          
-          
-          <pre><span class="diff-line diff-del">- Hi Alex — generic pitch that failed spam-filter.</span></pre>
-          
-        </div>
-      </details>
-      
-      
 
       
-      <details class="nested-details card-section">
-        <summary>Persona traces</summary>
-        <div class="nested-body">
-          
-          
-          
-          
-          
-          
-          
-        </div>
-      </details>
+      
       
     </div>
   </details>
@@ -1454,7 +1434,8 @@ footer {
 (function () {
   "use strict";
 
-  var STORAGE_KEY = "auto-review-report-copied";
+  var runKey = (document.body && document.body.getAttribute("data-run-key")) || "default";
+  var STORAGE_KEY = "auto-review-report-copied:" + runKey;
 
   function readCopiedSlugs() {
     try {
@@ -1584,7 +1565,13 @@ footer {
     if (!hash || hash.indexOf("#prospect-") !== 0) {
       return;
     }
-    var card = document.querySelector(hash);
+    var targetId = hash.slice(1);
+    try {
+      targetId = decodeURIComponent(targetId);
+    } catch (e) {
+      return;
+    }
+    var card = document.getElementById(targetId);
     if (card && card.tagName === "DETAILS") {
       card.open = true;
       if (card.scrollIntoView) {

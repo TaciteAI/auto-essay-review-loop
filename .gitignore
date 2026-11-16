@@ -1,11 +1,10 @@
-# Trace files (may contain sensitive draft content)
-.aero/traces/
-traces/
-
-# Review state (regenerated each run)
-review-stage/REVIEW_STATE.json
-**/REVIEW_STATE.json
-review-stage/.report-index.cache.json
+# Runtime outputs & traces (root-anchored so tests/fixtures/runs/** stays trackable;
+# contains draft traces, scraped prospect PII, and review-stage state)
+/.aero/traces/
+/traces/
+/review-stage/
+/market-research/
+/tests/tmp/
 
 # Local environment
 .env
@@ -40,6 +39,7 @@ dist/
 build/
 *.log
 
-# User drafts (never commit user content)
-drafts/
+# Local drafts are ignored; existing tracked examples under drafts/ remain versioned.
+# Ignoring this directory does not hide edits to already-tracked example files.
+/drafts/
 *.draft.md

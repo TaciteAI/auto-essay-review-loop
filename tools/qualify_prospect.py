@@ -188,7 +188,10 @@ def parse_args(argv: list[str]) -> dict:
     }
     for a in argv[3:]:
         if a.startswith("--min-score="):
-            args["min_score"] = int(a.split("=", 1)[1])
+            try:
+                args["min_score"] = int(a.split("=", 1)[1])
+            except ValueError as exc:
+                raise SystemExit(f"invalid --min-score integer: {a}") from exc
         elif a.startswith("--out-dir="):
             args["out_dir"] = a.split("=", 1)[1]
         else:
@@ -276,9 +279,23 @@ def main(argv: list[str]) -> int:
             + "\n"
         )
         return 2
+    if not isinstance(campaign, dict):
+        sys.stdout.write(
+            json.dumps(
+                error_result(
+                    "campaign.json must be a JSON object",
+                    "TypeError",
+                    ["input_invalid"],
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+        return 2
 
     icp = campaign.get("icp") or {}
-    if not icp:
+    if not isinstance(icp, dict) or not icp:
         sys.stdout.write(
             json.dumps(
                 error_result(

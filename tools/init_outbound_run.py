@@ -160,6 +160,17 @@ def main(argv: list[str]) -> int:
         }
         sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
         return 2
+    if not isinstance(campaign, dict):
+        result = {
+            "tool": TOOL_NAME,
+            "schema_version": SCHEMA_VERSION,
+            "passed": False,
+            "checks": [],
+            "flags": ["campaign_invalid"],
+            "summary": "campaign JSON must be an object",
+        }
+        sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+        return 2
 
     name = slugify(args["name"] or campaign_path.stem)
     timestamp = slugify(args["timestamp"].replace("_", "-")).replace("-", "_", 1)

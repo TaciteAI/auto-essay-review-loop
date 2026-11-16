@@ -201,11 +201,12 @@ def check(text: str, web_search: bool) -> dict[str, Any]:
                 "passed": False,
                 "detail": f"TAM = {_humanize(tam_val)} — fantasy_tam (≥$10T; for reference global advertising is ~$700B)",
             })
-        elif tam_val > 5_000_000_000_000:  # $5T < x < $10T
+        elif tam_val > 5_000_000_000_000:  # $5T < x < $10T (advisory warning)
             flags.append("tam_suspicious")
             checks.append({
                 "name": "tam_realistic",
-                "passed": False,
+                "passed": True,
+                "warning": True,
                 "detail": f"TAM = {_humanize(tam_val)} — suspicious (>$5T; very few real markets are this large)",
             })
         else:
@@ -215,17 +216,18 @@ def check(text: str, web_search: bool) -> dict[str, Any]:
                 "detail": f"TAM = {_humanize(tam_val)} within plausible market sizes",
             })
 
-    # Check 4: SOM realism (SOM ≤ 10% of SAM is the heuristic for <5yr capture)
+    # Check 4: SOM realism (SOM ≤ 10% of SAM is the heuristic for <5yr capture; >10% is advisory warning)
     if sam_val is not None and som_val is not None and sam_val > 0:
         ratio = som_val / sam_val
         if ratio > 0.10:
             flags.append("som_unrealistic")
             checks.append({
                 "name": "som_realistic_capture",
-                "passed": False,
+                "passed": True,
+                "warning": True,
                 "detail": (
                     f"SOM ({_humanize(som_val)}) is {ratio*100:.1f}% of SAM ({_humanize(sam_val)}); "
-                    f"realistic <5yr capture is 1–5%, >10% is fantasy"
+                    f"realistic <5yr capture is 1–5%, >10% is suspicious"
                 ),
             })
         else:
@@ -243,9 +245,7 @@ def check(text: str, web_search: bool) -> dict[str, Any]:
             "detail": "STUB — --web-search=on requires future WebSearch MCP integration (Phase 2). Skipping real verification; only structural checks ran.",
         })
 
-    passed = not flags or all(f not in flags for f in (
-        "fantasy_tam", "nesting_violation", "missing_tam", "missing_sam", "missing_som"
-    ))
+    passed = all(c["passed"] for c in checks)
 
     return {
         "tool": "market_size_check",
@@ -275,8 +275,27 @@ def _summarize(tam: int | None, sam: int | None, som: int | None, flags: list[st
     return "; ".join(parts)
 
 
+class _JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        print(
+            json.dumps(
+                {
+                    "tool": "market_size_check",
+                    "passed": False,
+                    "checks": [],
+                    "flags": ["argument_error"],
+                    "error": f"argument error: {message}",
+                    "summary": f"argument error: {message}",
+                },
+                indent=2,
+            ),
+            flush=True,
+        )
+        raise SystemExit(2)
+
+
 def main(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(description="TAM/SAM/SOM sanity checker for business plans")
+    p = _JsonArgumentParser(description="TAM/SAM/SOM sanity checker for business plans")
     p.add_argument("input_file", help="Path to the business plan markdown file")
     p.add_argument(
         "--web-search",
@@ -289,13 +308,22 @@ def main(argv: list[str]) -> int:
     try:
         with open(args.input_file, "r", encoding="utf-8") as f:
             text = f.read()
-    except OSError as e:
-        print(json.dumps({
-            "tool": "market_size_check",
-            "passed": False,
-            "error": f"could not read file: {e}",
-            "input_file": args.input_file,
-        }), flush=True)
+    except (OSError, UnicodeDecodeError) as e:
+        print(
+            json.dumps(
+                {
+                    "tool": "market_size_check",
+                    "passed": False,
+                    "checks": [],
+                    "flags": ["file_read_error"],
+                    "error": f"could not read file: {e}",
+                    "summary": f"could not read file: {e}",
+                    "input_file": args.input_file,
+                },
+                indent=2,
+            ),
+            flush=True,
+        )
         return 2
 
     result = check(text, web_search=(args.web_search == "on"))

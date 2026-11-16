@@ -43,7 +43,7 @@ TERMINAL_STATUSES = {"approved", "rejected"}
 IN_FLIGHT_STATUSES = {"drafting", "reviewing", "inconclusive"}
 INITIAL_STATUSES = {"qualified"}
 
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9\-]*$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9\-]*\Z")
 
 
 def now_iso() -> str:
@@ -56,13 +56,16 @@ def now_iso() -> str:
 
 
 def parse_iso(s: str) -> datetime | None:
-    if not s:
+    if not s or not isinstance(s, str):
         return None
     try:
-        # Allow trailing Z; datetime.fromisoformat handles +00:00 only.
+        # Allow trailing Z; normalize naive timestamps to UTC.
         if s.endswith("Z"):
             s = s[:-1] + "+00:00"
-        return datetime.fromisoformat(s)
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
     except ValueError:
         return None
 
@@ -74,24 +77,29 @@ def state_path(out_dir: Path) -> Path:
 def read_state(out_dir: Path) -> tuple[list[dict], list[int]]:
     """Return (rows, malformed_line_numbers).
 
-    Malformed lines are skipped — a partial write must not crash the
-    resume tool — but we return their line numbers so `cmd_resume` can
-    surface them in its JSON output. Silent corruption that's invisible
-    to callers was the v0.1 trap; v0.2 makes it observable.
+    Malformed or non-object lines are skipped so `cmd_resume` can surface
+    corruption instead of crashing, while `cmd_update` refuses to silently
+    clobber a corrupted file.
     """
     p = state_path(out_dir)
     if not p.exists():
         return [], []
     rows: list[dict] = []
     malformed: list[int] = []
-    for line_no, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+    text = p.read_text(encoding="utf-8")
+    for line_no, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line:
             continue
         try:
-            rows.append(json.loads(line))
+            parsed = json.loads(line)
         except json.JSONDecodeError:
             malformed.append(line_no)
+            continue
+        if not isinstance(parsed, dict):
+            malformed.append(line_no)
+            continue
+        rows.append(parsed)
     return rows, malformed
 
 
@@ -201,7 +209,7 @@ def cmd_init(qualified_path: Path, out_dir: Path, max_prospects: int) -> dict:
 def cmd_update(
     profile_slug: str, patch_path: str, out_dir: Path
 ) -> dict:
-    if not SLUG_RE.match(profile_slug):
+    if not SLUG_RE.fullmatch(profile_slug):
         return {
             "tool": TOOL_NAME,
             "schema_version": SCHEMA_VERSION,
@@ -213,22 +221,34 @@ def cmd_update(
             "error": "ValueError",
         }
 
-    if patch_path == "-":
-        patch_text = sys.stdin.read()
-    else:
-        p = Path(patch_path)
-        if not p.exists():
-            return {
-                "tool": TOOL_NAME,
-                "schema_version": SCHEMA_VERSION,
-                "timestamp": now_iso(),
-                "passed": False,
-                "checks": [],
-                "flags": ["patch_missing"],
-                "summary": f"patch file not found: {p}",
-                "error": "FileNotFoundError",
-            }
-        patch_text = p.read_text(encoding="utf-8")
+    try:
+        if patch_path == "-":
+            patch_text = sys.stdin.read()
+        else:
+            p = Path(patch_path)
+            if not p.exists():
+                return {
+                    "tool": TOOL_NAME,
+                    "schema_version": SCHEMA_VERSION,
+                    "timestamp": now_iso(),
+                    "passed": False,
+                    "checks": [],
+                    "flags": ["patch_missing"],
+                    "summary": f"patch file not found: {p}",
+                    "error": "FileNotFoundError",
+                }
+            patch_text = p.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {
+            "tool": TOOL_NAME,
+            "schema_version": SCHEMA_VERSION,
+            "timestamp": now_iso(),
+            "passed": False,
+            "checks": [],
+            "flags": ["patch_invalid"],
+            "summary": f"could not read patch input: {exc}",
+            "error": type(exc).__name__,
+        }
 
     try:
         patch = json.loads(patch_text)
@@ -255,7 +275,31 @@ def cmd_update(
             "error": "TypeError",
         }
 
-    rows, _malformed = read_state(out_dir)
+    try:
+        rows, malformed = read_state(out_dir)
+    except (OSError, UnicodeDecodeError) as exc:
+        return {
+            "tool": TOOL_NAME,
+            "schema_version": SCHEMA_VERSION,
+            "timestamp": now_iso(),
+            "passed": False,
+            "checks": [],
+            "flags": ["state_read_failed"],
+            "summary": f"could not read state file: {exc}",
+            "error": type(exc).__name__,
+        }
+
+    if malformed:
+        return {
+            "tool": TOOL_NAME,
+            "schema_version": SCHEMA_VERSION,
+            "timestamp": now_iso(),
+            "passed": False,
+            "checks": [],
+            "flags": ["corrupted_state_rows"],
+            "summary": f"refusing to rewrite state file with {len(malformed)} corrupted row(s) at line(s) {malformed[:10]}",
+            "error": "ValueError",
+        }
     found = False
     for row in rows:
         if row.get("profile_slug") == profile_slug:
@@ -303,7 +347,14 @@ def cmd_update(
 
 
 def cmd_resume(out_dir: Path, max_stale_hours: int) -> dict:
-    rows, malformed_lines = read_state(out_dir)
+    try:
+        rows, malformed_lines = read_state(out_dir)
+    except (OSError, UnicodeDecodeError) as exc:
+        return error_result(
+            f"could not read state file: {exc}",
+            type(exc).__name__,
+            ["state_read_failed"],
+        )
     now = datetime.now(timezone.utc)
     to_skip: list[dict] = []
     to_continue: list[dict] = []
@@ -394,10 +445,113 @@ def cmd_resume(out_dir: Path, max_stale_hours: int) -> dict:
     }
 
 
+def cmd_finalize(
+    out_dir: Path, status: str | None = None, reason: str | None = None
+) -> dict:
+    """Idempotently transition RUN.json out of in_progress after exports / early stop."""
+    run_json = out_dir / "RUN.json"
+    if not run_json.exists():
+        return {
+            "tool": TOOL_NAME,
+            "schema_version": SCHEMA_VERSION,
+            "timestamp": now_iso(),
+            "passed": True,
+            "checks": [
+                {
+                    "name": "run_manifest_finalized",
+                    "passed": True,
+                    "detail": f"no RUN.json in {out_dir} (standalone state dir); nothing to update",
+                }
+            ],
+            "flags": [],
+            "summary": "no RUN.json present; skipped manifest finalization",
+        }
+
+    try:
+        manifest = json.loads(run_json.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return error_result(
+            f"could not parse RUN.json: {exc}",
+            type(exc).__name__,
+            ["manifest_invalid"],
+        )
+    if not isinstance(manifest, dict):
+        return error_result(
+            "RUN.json must be a JSON object", "TypeError", ["manifest_invalid"]
+        )
+
+    try:
+        rows, malformed = read_state(out_dir)
+    except (OSError, UnicodeDecodeError):
+        rows, malformed = [], []
+
+    resolved_status = status
+    if not resolved_status:
+        if malformed:
+            resolved_status = "partial"
+        elif rows and any((r.get("status") or "") not in TERMINAL_STATUSES for r in rows):
+            resolved_status = "partial"
+        else:
+            exports_dir = out_dir / "06_exports"
+            has_approved_rows = any(r.get("status") == "approved" for r in rows)
+            has_exports = (
+                (exports_dir / "approved_messages.csv").is_file()
+                or (exports_dir / "approved_messages.jsonl").is_file()
+            )
+            if has_approved_rows and not has_exports:
+                resolved_status = "partial"
+            else:
+                resolved_status = "completed"
+
+    manifest["status"] = resolved_status
+    manifest["completed_at"] = manifest.get("completed_at") or now_iso()
+    if reason:
+        manifest["termination_reason"] = reason
+
+    try:
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".RUN.", suffix=".tmp", dir=str(out_dir)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+            os.replace(tmp_path, run_json)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        return error_result(
+            f"could not write RUN.json: {exc}",
+            type(exc).__name__,
+            ["manifest_write_failed"],
+        )
+
+    return {
+        "tool": TOOL_NAME,
+        "schema_version": SCHEMA_VERSION,
+        "timestamp": now_iso(),
+        "passed": True,
+        "checks": [
+            {
+                "name": "run_manifest_finalized",
+                "passed": True,
+                "detail": f"updated {run_json} status={resolved_status}",
+            }
+        ],
+        "flags": [],
+        "status": resolved_status,
+        "completed_at": manifest["completed_at"],
+        "summary": f"finalized RUN.json with status={resolved_status}",
+    }
+
+
 def parse_args(argv: list[str]) -> dict:
     if len(argv) < 2:
         raise SystemExit(
-            "usage: outbound_state.py <init|update|resume> [args...]"
+            "usage: outbound_state.py <init|update|resume|finalize> [args...]"
         )
     cmd = argv[1]
     args = {"cmd": cmd, "out_dir": DEFAULT_OUT_DIR}
@@ -408,7 +562,10 @@ def parse_args(argv: list[str]) -> dict:
             if a.startswith("--out-dir="):
                 args["out_dir"] = a.split("=", 1)[1]
             elif a.startswith("--max-prospects="):
-                args["max_prospects"] = int(a.split("=", 1)[1])
+                try:
+                    args["max_prospects"] = int(a.split("=", 1)[1])
+                except ValueError as exc:
+                    raise SystemExit(f"invalid --max-prospects integer: {a}") from exc
             elif a.startswith("--"):
                 raise SystemExit(f"unknown flag: {a}")
             else:
@@ -439,12 +596,30 @@ def parse_args(argv: list[str]) -> dict:
             if a.startswith("--out-dir="):
                 args["out_dir"] = a.split("=", 1)[1]
             elif a.startswith("--max-stale-hours="):
-                args["max_stale_hours"] = int(a.split("=", 1)[1])
+                try:
+                    args["max_stale_hours"] = int(a.split("=", 1)[1])
+                except ValueError as exc:
+                    raise SystemExit(f"invalid --max-stale-hours integer: {a}") from exc
             else:
                 raise SystemExit(f"unknown flag: {a}")
         args.setdefault("max_stale_hours", DEFAULT_MAX_STALE_HOURS)
+    elif cmd == "finalize":
+        for a in rest:
+            if a.startswith("--out-dir="):
+                args["out_dir"] = a.split("=", 1)[1]
+            elif a.startswith("--status="):
+                st = a.split("=", 1)[1]
+                if st not in ("completed", "partial", "stalled", "failed"):
+                    raise SystemExit(
+                        f"invalid --status='{st}' (expected completed|partial|stalled|failed)"
+                    )
+                args["status"] = st
+            elif a.startswith("--reason="):
+                args["reason"] = a.split("=", 1)[1]
+            else:
+                raise SystemExit(f"unknown flag: {a}")
     else:
-        raise SystemExit(f"unknown subcommand: {cmd} (expected init|update|resume)")
+        raise SystemExit(f"unknown subcommand: {cmd} (expected init|update|resume|finalize)")
     return args
 
 
@@ -491,6 +666,12 @@ def main(argv: list[str]) -> int:
         )
     elif args["cmd"] == "resume":
         result = cmd_resume(out_dir, int(args["max_stale_hours"]))
+    elif args["cmd"] == "finalize":
+        result = cmd_finalize(
+            out_dir,
+            status=args.get("status"),
+            reason=args.get("reason"),
+        )
     else:  # pragma: no cover — parse_args guards
         result = error_result(
             f"unknown subcommand: {args['cmd']}", "ValueError", ["bad_subcommand"]

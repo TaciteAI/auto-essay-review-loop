@@ -39,6 +39,11 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    from ._linkedin_url import canonical_profile_url, derive_profile_slug
+except ImportError:
+    from _linkedin_url import canonical_profile_url, derive_profile_slug
+
 TOOL_NAME = "enrich_profiles"
 SCHEMA_VERSION = 1
 
@@ -47,12 +52,6 @@ DEFAULT_OUT_DIR = "review-stage/outbound"
 DEFAULT_CHUNK_SIZE = 10
 DEFAULT_BACKOFF_SECONDS = (1, 4, 16)
 DEFAULT_TIMEOUT_SECONDS = 120
-
-# LinkedIn profile URL: https://(www.)linkedin.com/in/<slug>(/)
-PROFILE_URL_RE = re.compile(
-    r"^https://(?:[a-z]{2,3}\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+/?$",
-    re.IGNORECASE,
-)
 
 
 def now_iso() -> str:
@@ -111,9 +110,9 @@ def read_http_error(exc: urllib.error.HTTPError) -> str:
     return body
 
 
-def validate_urls(urls: list[str]) -> tuple[list[str], list[str]]:
-    """Return (valid_urls, invalid_urls). Dedupes valid URLs preserving order."""
-    seen = set()
+def validate_urls(urls: list) -> tuple[list[str], list[str]]:
+    """Return (valid_urls, invalid_urls). Canonicalizes & dedupes valid URLs preserving order."""
+    seen: set[str] = set()
     valid: list[str] = []
     invalid: list[str] = []
     for raw in urls:
@@ -121,13 +120,14 @@ def validate_urls(urls: list[str]) -> tuple[list[str], list[str]]:
             invalid.append(repr(raw))
             continue
         u = raw.strip()
-        if not PROFILE_URL_RE.match(u):
+        canon = canonical_profile_url(u, allow_bare_handle=False)
+        if not canon:
             invalid.append(u)
             continue
-        if u in seen:
+        if canon in seen:
             continue
-        seen.add(u)
-        valid.append(u)
+        seen.add(canon)
+        valid.append(canon)
     return valid, invalid
 
 
@@ -231,7 +231,15 @@ def call_apify_with_retry(
     return None, attempt_errors
 
 
-def normalize_record(rec: dict, *, profile_url: str, channels: dict, actor: str) -> dict:
+def normalize_record(
+    rec: dict,
+    *,
+    profile_url: str,
+    channels: dict,
+    actor: str,
+    profile_slug: str | None = None,
+    used_slugs: set[str] | None = None,
+) -> dict:
     """Apify schemas vary. Be permissive — read multiple plausible keys,
     fall back to None. The shape of the output matches the documented
     target schema in skills/auto-linkedin-outbound-loop/SKILL.md.
@@ -291,17 +299,26 @@ def normalize_record(rec: dict, *, profile_url: str, channels: dict, actor: str)
         current_role = recent_experience[0].get("title") or current_role
         current_company = recent_experience[0].get("company") or current_company
 
-    email_authorized = bool(channels.get("email"))
-    phone_authorized = bool(channels.get("phone"))
+    email_authorized = channels.get("email") is True
+    phone_authorized = channels.get("phone") is True
     email_val = first("email", "publicEmail") if email_authorized else None
     phone_val = first("phone", "publicPhone") if phone_authorized else None
 
-    slug_basis = full_name or (first_name and f"{first_name} {last_name or ''}") or profile_url
-    profile_slug = slugify(str(slug_basis))
+    if profile_slug:
+        if used_slugs is not None:
+            used_slugs.add(profile_slug)
+        resolved_slug = profile_slug
+    else:
+        fallback_name = full_name or (first_name and f"{first_name} {last_name or ''}".strip())
+        resolved_slug = derive_profile_slug(
+            profile_url,
+            fallback_name=str(fallback_name) if fallback_name else None,
+            used_slugs=used_slugs,
+        )
 
     return {
         "profileUrl": profile_url,
-        "profile_slug": profile_slug,
+        "profile_slug": resolved_slug,
         "firstName": first_name,
         "fullName": full_name,
         "headline": headline,
@@ -335,12 +352,91 @@ def parse_args(argv: list[str]) -> dict:
         elif a.startswith("--actor="):
             args["actor"] = a.split("=", 1)[1]
         elif a.startswith("--timeout="):
-            args["timeout_seconds"] = int(a.split("=", 1)[1])
+            try:
+                args["timeout_seconds"] = int(a.split("=", 1)[1])
+            except ValueError as exc:
+                raise SystemExit(f"invalid --timeout integer: {a}") from exc
         elif a.startswith("--chunk-size="):
-            args["chunk_size"] = max(1, int(a.split("=", 1)[1]))
+            try:
+                args["chunk_size"] = max(1, int(a.split("=", 1)[1]))
+            except ValueError as exc:
+                raise SystemExit(f"invalid --chunk-size integer: {a}") from exc
         else:
             raise SystemExit(f"unknown flag: {a}")
     return args
+
+
+def _record_canonical_url(rec: dict) -> tuple[str | None, bool]:
+    """Return (canonical_url, has_conflict) across known Apify identity fields."""
+    found: set[str] = set()
+    url_keys = (
+        "profileUrl",
+        "url",
+        "linkedinUrl",
+        "profile_url",
+        "linkedin_url",
+        "linkedinProfileUrl",
+        "linkedin_profile_url",
+    )
+    for k in url_keys:
+        val = rec.get(k)
+        if isinstance(val, str) and val.strip():
+            canon = canonical_profile_url(val, allow_bare_handle=False)
+            if canon:
+                found.add(canon)
+    for k in ("publicIdentifier", "public_identifier", "username", "handle"):
+        val = rec.get(k)
+        if isinstance(val, str) and val.strip():
+            canon = canonical_profile_url(val, allow_bare_handle=True)
+            if canon:
+                found.add(canon)
+    if len(found) > 1:
+        return None, True
+    if len(found) == 1:
+        return next(iter(found)), False
+    return None, False
+
+
+def _load_existing_slug_map(out_dir: Path) -> dict[str, str]:
+    """Preserve existing canonical URL -> profile_slug mappings when re-running in place."""
+    mapping: dict[str, str] = {}
+    candidates = [
+        out_dir / "enriched_profiles.normalized.json",
+        out_dir.parent / "prospect_state.jsonl",
+        out_dir / "prospect_state.jsonl",
+    ]
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        rows: list[dict] = []
+        if path.suffix == ".jsonl":
+            for line in text.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                    if isinstance(obj, dict):
+                        rows.append(obj)
+                except json.JSONDecodeError:
+                    continue
+        else:
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, list):
+                    rows = [r for r in parsed if isinstance(r, dict)]
+            except json.JSONDecodeError:
+                continue
+        for row in rows:
+            u = canonical_profile_url(str(row.get("profileUrl") or ""), allow_bare_handle=False)
+            slug = row.get("profile_slug")
+            if u and isinstance(slug, str) and re.fullmatch(r"[a-z0-9][a-z0-9\-]*", slug):
+                mapping.setdefault(u, slug)
+    return mapping
 
 
 def error_result(input_file: str, summary: str, error: str, flags: list[str]) -> dict:
@@ -406,9 +502,61 @@ def main(argv: list[str]) -> int:
         )
         return 2
 
-    raw_urls = campaign.get("profileUrls") or []
-    channels = campaign.get("channels") or {}
-    actor = args["actor"] or campaign.get("apify_actor") or DEFAULT_ACTOR
+    if not isinstance(campaign, dict):
+        sys.stdout.write(
+            json.dumps(
+                error_result(
+                    str(campaign_path),
+                    "campaign JSON must be an object",
+                    "TypeError",
+                    ["campaign_invalid"],
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+        return 2
+
+    raw_urls = campaign.get("profileUrls")
+    if raw_urls is None:
+        raw_urls = []
+    if not isinstance(raw_urls, list):
+        sys.stdout.write(
+            json.dumps(
+                error_result(
+                    str(campaign_path),
+                    "campaign.profileUrls must be a list",
+                    "TypeError",
+                    ["campaign_invalid"],
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+        return 2
+
+    channels = campaign.get("channels")
+    if channels is None:
+        channels = {}
+    if not isinstance(channels, dict):
+        sys.stdout.write(
+            json.dumps(
+                error_result(
+                    str(campaign_path),
+                    "campaign.channels must be an object",
+                    "TypeError",
+                    ["campaign_invalid"],
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+        return 2
+
+    actor = str(args["actor"] or campaign.get("apify_actor") or DEFAULT_ACTOR)
     out_dir = Path(args["out_dir"])
 
     checks: list[dict] = []
@@ -527,53 +675,121 @@ def main(argv: list[str]) -> int:
     if not enrichment_ok:
         flags.append("enrichment_empty")
 
-    # Save raw.
+    # Save raw & normalized outputs safely.
     raw_path = out_dir / "enriched_profiles.raw.json"
-    if enrichment_ok:
-        write_json(raw_path, raw_records)
+    norm_path = out_dir / "enriched_profiles.normalized.json"
+    try:
+        if enrichment_ok:
+            write_json(raw_path, raw_records)
+    except OSError as exc:
+        sys.stdout.write(
+            json.dumps(
+                error_result(
+                    str(campaign_path),
+                    f"could not write raw enrichment output: {exc}",
+                    type(exc).__name__,
+                    ["output_write_failed"],
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+        return 2
 
-    # Normalize. Map by profileUrl since Apify may reorder.
+    # Normalize. Map by canonical LinkedIn URL (or publicIdentifier) since Apify may reorder.
     normalized: list[dict] = []
     by_url: dict[str, dict] = {}
+    conflicting_urls: set[str] = set()
     for rec in raw_records:
         if not isinstance(rec, dict):
             continue
-        url = (
-            rec.get("profileUrl")
-            or rec.get("url")
-            or rec.get("publicIdentifier")
-            or ""
-        )
-        if url and url.startswith("http"):
-            by_url[url.rstrip("/")] = rec
+        canon, has_conflict = _record_canonical_url(rec)
+        if has_conflict or not canon:
+            continue
+        if canon in by_url and by_url[canon] != rec:
+            conflicting_urls.add(canon)
+            continue
+        by_url[canon] = rec
+
+    for conflict in conflicting_urls:
+        by_url.pop(conflict, None)
+    if conflicting_urls:
+        flags.append("duplicate_profile_identity")
+
+    existing_slugs = _load_existing_slug_map(out_dir)
+    # Reserve preserved slugs first so newly added profiles cannot collide with them.
+    preserved_for_run: dict[str, str] = {}
+    reserved_preserved: set[str] = set()
     for url in valid_urls:
-        rec = by_url.get(url.rstrip("/"))
+        prev = existing_slugs.get(url)
+        if prev and prev not in reserved_preserved:
+            preserved_for_run[url] = prev
+            reserved_preserved.add(prev)
+    used_slugs: set[str] = set(reserved_preserved)
+
+    unmatched_urls: list[str] = []
+    for url in valid_urls:
+        rec = by_url.get(url)
         if rec is None:
+            unmatched_urls.append(url)
             continue
         normalized.append(
-            normalize_record(rec, profile_url=url, channels=channels, actor=actor)
+            normalize_record(
+                rec,
+                profile_url=url,
+                channels=channels,
+                actor=actor,
+                profile_slug=preserved_for_run.get(url),
+                used_slugs=used_slugs,
+            )
         )
 
-    fields_ok = all(
-        n.get("profileUrl") and (n.get("fullName") or n.get("firstName"))
-        for n in normalized
-    )
+    if not normalized:
+        fields_ok = False
+        fields_detail = "0 normalized record(s); no enriched profiles matched requested campaign URLs"
+        flags.append("no_enriched_profiles")
+    else:
+        fields_ok = all(
+            bool(n.get("profileUrl") and (n.get("fullName") or n.get("firstName")))
+            for n in normalized
+        )
+        fields_detail = (
+            f"{len(normalized)} normalized record(s); "
+            + ("all have name + url" if fields_ok else "some missing name or url")
+        )
+        if not fields_ok:
+            flags.append("normalized_field_missing")
+        if unmatched_urls:
+            flags.append("unmatched_profile_urls")
+
     checks.append(
         {
             "name": "per_profile_fields_present",
             "passed": fields_ok,
-            "detail": (
-                f"{len(normalized)} normalized record(s); "
-                + ("all have name + url" if fields_ok else "some missing name or url")
-            ),
+            "detail": fields_detail,
             "value": len(normalized),
         }
     )
-    if not fields_ok:
-        flags.append("normalized_field_missing")
 
-    if normalized:
-        write_json(out_dir / "enriched_profiles.normalized.json", normalized)
+    try:
+        # Always write normalized output (even `[]` on 0 matches) so stale files never linger.
+        write_json(norm_path, normalized)
+    except OSError as exc:
+        sys.stdout.write(
+            json.dumps(
+                error_result(
+                    str(campaign_path),
+                    f"could not write normalized enrichment output: {exc}",
+                    type(exc).__name__,
+                    ["output_write_failed"],
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+        return 2
 
     passed = all(c["passed"] for c in checks)
     summary = (

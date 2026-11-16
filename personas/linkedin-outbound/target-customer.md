@@ -2,6 +2,7 @@
 name: target-customer
 format: linkedin-outbound
 schema_version: 1
+weight: 1.0
 veto: ["wrong_person", "irrelevant_problem"]
 requires_verification: ["message_length", "evidence_count"]
 ---

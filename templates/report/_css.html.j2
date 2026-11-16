@@ -17,6 +17,7 @@
   --status-busy: #2a6db3;
   --status-busy-bg: #e7f0fa;
   --code-bg: #f4f4f4;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --space-0: 0;
   --space-1: 4px;
   --space-2: 8px;
@@ -186,11 +187,17 @@ header {
 
 .funnel-bars {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.funnel-track {
+  display: flex;
   align-items: stretch;
-  gap: 1px;
   height: 14px;
   background: var(--bg-elev-2);
   border: 1px solid var(--border);
+  overflow: hidden;
 }
 
 .funnel-segment {
@@ -198,6 +205,7 @@ header {
   align-items: center;
   justify-content: flex-start;
   min-width: 2px;
+  max-width: 100%;
   background: var(--text-primary);
   padding: 0 var(--space-1);
   overflow: hidden;
@@ -433,7 +441,7 @@ a:focus {
 }
 
 .btn-copy.is-persisted::after {
-  content: " ✓ sent";
+  content: " ✓ copied";
   font-size: 11px;
 }
 

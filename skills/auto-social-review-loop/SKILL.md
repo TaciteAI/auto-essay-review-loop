@@ -239,10 +239,10 @@ Next round opens fresh threads.
 
 ### Termination
 
-Per loop-contract.md §Termination. On approval, copy the final draft to
-`review-stage/social_{platform}_approved_{timestamp}.txt`.
+Per [loop-contract.md](../shared-references/loop-contract.md) §Termination and [report-model.md](../shared-references/report-model.md). Initialize `review-stage/RUN.json` at run start via `bash tools/run.sh init_review_run.py init --skill=social --draft="$DRAFT_PATH" --trace-dir="$TRACE_DIR"`. On approval, copy the final draft to
+`review-stage/social_{platform}_approved_{timestamp}.txt`, finalize `RUN.json` (`bash tools/run.sh init_review_run.py finalize --status=approved --approved-file=...`), and refresh `review-stage/report.html` + `review-stage/index.html` (`bash tools/run.sh generate_run_report.py review-stage || true`).
 
-If we hit MAX_ROUNDS without passing, surface the per-persona blockers
+If we hit MAX_ROUNDS without passing, finalize `RUN.json` with `--status=rejected`, refresh `generate_run_report.py review-stage || true`, surface the per-persona blockers
 with the most-recent fix suggestion for each, then stop. Do NOT keep looping —
 diminishing returns are real and the user will iterate manually from there.
 

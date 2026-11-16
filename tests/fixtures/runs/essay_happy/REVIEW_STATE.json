@@ -1,0 +1,19 @@
+{
+  "format": "blog",
+  "round": 2,
+  "status": "completed",
+  "outcome": "approved",
+  "last_scores": {
+    "h2-skimmer": 8,
+    "mobile-first-reader": 8,
+    "seo-skeptic": 7,
+    "target-icp": 8
+  },
+  "last_verdicts": {
+    "h2-skimmer": "ready",
+    "mobile-first-reader": "ready",
+    "seo-skeptic": "ready",
+    "target-icp": "ready"
+  },
+  "timestamp": "2026-05-13T10:00:00Z"
+}

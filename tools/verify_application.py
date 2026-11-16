@@ -326,6 +326,7 @@ def build_result(*, input_file: str, text: str) -> dict:
                     "detail": "no '## Q:' headings found in the input file",
                 }
             ],
+            "flags": ["questions_found"],
             "summary": "no application questions found; expected level-2 headings beginning with '## Q:'",
         }
 
@@ -413,13 +414,14 @@ def build_result(*, input_file: str, text: str) -> dict:
         "input_file": input_file,
         "passed": passed,
         "checks": top_checks,
+        "flags": failed_top,
         "per_answer": per_answer,
         "summary": summary,
     }
 
 
 def parse_args(argv: list[str]) -> str:
-    if len(argv) < 2:
+    if len(argv) != 2:
         raise SystemExit("usage: verify_application.py <draft_path>")
     if argv[1].startswith("--"):
         raise SystemExit(f"unknown flag: {argv[1]}")
@@ -437,6 +439,7 @@ def main(argv: list[str]) -> int:
             "input_file": argv[1] if len(argv) > 1 else "",
             "passed": False,
             "checks": [],
+            "flags": ["argument_error"],
             "summary": str(exc).strip() or "argument error",
             "error": "ArgumentError",
         }
@@ -453,6 +456,7 @@ def main(argv: list[str]) -> int:
             "input_file": draft_path,
             "passed": False,
             "checks": [],
+            "flags": ["file_not_found"],
             "summary": f"input file not found: {draft_path}",
             "error": "FileNotFoundError",
         }
@@ -472,6 +476,7 @@ def main(argv: list[str]) -> int:
             "input_file": draft_path,
             "passed": False,
             "checks": [],
+            "flags": ["file_read_error"],
             "summary": f"could not read draft: {exc}",
             "error": type(exc).__name__,
         }

@@ -2,6 +2,7 @@
 name: sales-leader
 format: linkedin-outbound
 schema_version: 1
+weight: 1.0
 veto: ["unclear_offer", "weak_cta"]
 requires_verification: ["message_length"]
 ---

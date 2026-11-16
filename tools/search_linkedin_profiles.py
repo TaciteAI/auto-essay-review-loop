@@ -104,7 +104,10 @@ def parse_args(argv: list[str]) -> dict:
         elif a == "--update-campaign":
             args["update_campaign"] = True
         elif a.startswith("--timeout="):
-            args["timeout_seconds"] = int(a.split("=", 1)[1])
+            try:
+                args["timeout_seconds"] = int(a.split("=", 1)[1])
+            except ValueError as exc:
+                raise SystemExit(f"invalid --timeout integer: {a}") from exc
         else:
             raise SystemExit(f"unknown flag: {a}")
     return args
@@ -182,20 +185,14 @@ def iter_strings(value):
             yield from iter_strings(nested)
 
 
+try:
+    from ._linkedin_url import canonical_profile_url as _shared_canonical_profile_url
+except ImportError:
+    from _linkedin_url import canonical_profile_url as _shared_canonical_profile_url
+
+
 def canonical_profile_url(raw: str) -> str | None:
-    raw = raw.strip()
-    if not raw:
-        return None
-    parsed = urllib.parse.urlparse(raw)
-    if parsed.scheme not in ("http", "https"):
-        return None
-    host = parsed.netloc.lower()
-    if host not in ("linkedin.com", "www.linkedin.com") and not host.endswith(".linkedin.com"):
-        return None
-    path = parsed.path.rstrip("/")
-    if not re.match(r"^/in/[A-Za-z0-9\-_%]+$", path, flags=re.IGNORECASE):
-        return None
-    return f"https://www.linkedin.com{path}/"
+    return _shared_canonical_profile_url(raw, allow_bare_handle=False)
 
 
 def extract_profile_urls(records: list[dict]) -> list[str]:
@@ -372,9 +369,43 @@ def main(argv: list[str]) -> int:
         )
         return 2
 
-    lead_search = campaign.get("lead_search") or {}
-    actor = lead_search.get("actor") or DEFAULT_ACTOR
+    if not isinstance(campaign, dict):
+        sys.stdout.write(
+            json.dumps(
+                error_result(
+                    str(campaign_path),
+                    "campaign JSON must be an object",
+                    "TypeError",
+                    ["campaign_invalid"],
+                ),
+                indent=2,
+            )
+            + "\n"
+        )
+        return 2
+
+    lead_search = campaign.get("lead_search")
+    if lead_search is None:
+        lead_search = {}
+    if not isinstance(lead_search, dict):
+        sys.stdout.write(
+            json.dumps(
+                error_result(
+                    str(campaign_path),
+                    "campaign.lead_search must be an object",
+                    "TypeError",
+                    ["campaign_invalid"],
+                ),
+                indent=2,
+            )
+            + "\n"
+        )
+        return 2
+
+    actor = str(lead_search.get("actor") or DEFAULT_ACTOR)
     actor_input = lead_search.get("input") or {}
+    if not isinstance(actor_input, dict):
+        actor_input = {}
     exclude_keywords = normalize_keywords(lead_search.get("exclude_author_keywords"))
     token = os.environ.get("APIFY_TOKEN", "").strip()
 

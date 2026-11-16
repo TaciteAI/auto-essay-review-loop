@@ -221,6 +221,7 @@ def build_result(
         })
 
     passed = all(c["passed"] for c in checks)
+    flags = [c["name"] for c in checks if not c["passed"]]
     summary = (
         "all checks passed"
         if passed
@@ -237,24 +238,50 @@ def build_result(
         "platform": platform,
         "passed": passed,
         "checks": checks,
+        "flags": flags,
         "summary": summary,
     }
 
 
 def parse_args(argv: list[str]) -> tuple[str, str]:
-    if len(argv) < 3:
+    positionals: list[str] = []
+    fmt_raw: str | None = None
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg.startswith("--format="):
+            val = arg.split("=", 1)[1]
+            if fmt_raw is not None and fmt_raw != val:
+                raise SystemExit(f"conflicting --format values: '{fmt_raw}' vs '{val}'")
+            fmt_raw = val
+        elif arg == "--format":
+            if i + 1 >= len(argv):
+                raise SystemExit("--format requires a value")
+            val = argv[i + 1]
+            if fmt_raw is not None and fmt_raw != val:
+                raise SystemExit(f"conflicting --format values: '{fmt_raw}' vs '{val}'")
+            fmt_raw = val
+            i += 1
+        elif arg.startswith("--"):
+            raise SystemExit(f"unknown flag: {arg}")
+        else:
+            positionals.append(arg)
+        i += 1
+
+    if fmt_raw is not None:
+        if len(positionals) != 1:
+            raise SystemExit(
+                "usage: count_chars.py <draft_path> --format=<x|threads|ig|linkedin>"
+            )
+        draft_path = positionals[0]
+        platform = resolve_platform(fmt_raw)
+    elif len(positionals) == 2:
+        draft_path = positionals[0]
+        platform = resolve_platform(positionals[1])
+    else:
         raise SystemExit(
             "usage: count_chars.py <draft_path> --format=<x|threads|ig|linkedin>"
         )
-    draft_path = argv[1]
-    fmt_arg = argv[2]
-    if not fmt_arg.startswith("--format="):
-        # Allow positional too: count_chars.py draft.txt x
-        if fmt_arg.startswith("--"):
-            raise SystemExit(f"unknown flag: {fmt_arg}")
-        platform = resolve_platform(fmt_arg)
-    else:
-        platform = resolve_platform(fmt_arg.split("=", 1)[1])
     return draft_path, platform
 
 
@@ -262,14 +289,19 @@ def main(argv: list[str]) -> int:
     try:
         draft_path, platform = parse_args(argv)
     except (ValueError, SystemExit) as exc:
+        inferred_input = next(
+            (a for a in argv[1:] if not a.startswith("--")),
+            "",
+        )
         err = {
             "tool": TOOL_NAME,
             "schema_version": SCHEMA_VERSION,
             "timestamp": now_iso(),
-            "input_file": argv[1] if len(argv) > 1 else "",
+            "input_file": inferred_input,
             "platform": "",
             "passed": False,
             "checks": [],
+            "flags": ["argument_error"],
             "summary": str(exc).strip() or "argument error",
             "error": type(exc).__name__,
         }
@@ -286,6 +318,7 @@ def main(argv: list[str]) -> int:
             "platform": platform,
             "passed": False,
             "checks": [],
+            "flags": ["file_not_found"],
             "summary": f"input file not found: {draft_path}",
             "error": "FileNotFoundError",
         }
@@ -305,6 +338,7 @@ def main(argv: list[str]) -> int:
             "platform": platform,
             "passed": False,
             "checks": [],
+            "flags": ["file_read_error"],
             "summary": f"could not read draft: {exc}",
             "error": type(exc).__name__,
         }

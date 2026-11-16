@@ -37,11 +37,12 @@ TOOL_NAME = "verify_outbound_message"
 SCHEMA_VERSION = 1
 
 # Channel caps. linkedin_connection note is hard-capped at 300 by LinkedIn.
-# DM and email are softer — picked at a length where personalization survives
-# but pitch-slap doesn't.
+# DM, phone/SMS call-note, and email are softer — picked at lengths where
+# personalization survives without pitch-slap.
 CHANNEL_LIMITS = {
     "linkedin_connection": 300,
     "linkedin_dm": 900,
+    "phone": 500,
     "email": 1500,
 }
 
@@ -165,6 +166,7 @@ def check_message_length(message: str, channel: str) -> dict:
             "detail": f"unknown channel '{channel}'; expected one of {sorted(CHANNEL_LIMITS)}",
             "value": len(message or ""),
             "limit": None,
+            "reason": "unknown_channel",
         }
     n = len(message or "")
     return {
@@ -173,6 +175,7 @@ def check_message_length(message: str, channel: str) -> dict:
         "detail": f"{n}/{limit} chars on channel '{channel}'",
         "value": n,
         "limit": limit,
+        "reason": "" if n <= limit else "message_too_long",
     }
 
 
@@ -214,10 +217,12 @@ def check_forbidden_claims(message: str) -> dict:
 
 
 def check_channel_authorized(channel: str, campaign: dict) -> dict:
-    channels = campaign.get("channels") or {}
+    channels = campaign.get("channels")
+    if not isinstance(channels, dict):
+        channels = {}
     # linkedin_* channels are always allowed (LinkedIn is the platform the
-    # workflow targets). email/phone require explicit opt-in in the
-    # campaign config.
+    # workflow targets). email/phone require explicit boolean opt-in (`true`)
+    # in the campaign config so string "false" never authorizes outreach.
     if channel in ("linkedin_connection", "linkedin_dm"):
         return {
             "name": "channel_authorized",
@@ -225,7 +230,7 @@ def check_channel_authorized(channel: str, campaign: dict) -> dict:
             "detail": f"linkedin channel '{channel}' allowed by default",
         }
     if channel == "email":
-        ok = bool(channels.get("email"))
+        ok = channels.get("email") is True
         return {
             "name": "channel_authorized",
             "passed": ok,
@@ -236,7 +241,7 @@ def check_channel_authorized(channel: str, campaign: dict) -> dict:
             ),
         }
     if channel == "phone":
-        ok = bool(channels.get("phone"))
+        ok = channels.get("phone") is True
         return {
             "name": "channel_authorized",
             "passed": ok,
@@ -250,11 +255,12 @@ def check_channel_authorized(channel: str, campaign: dict) -> dict:
         "name": "channel_authorized",
         "passed": False,
         "detail": f"unknown channel '{channel}'",
+        "reason": "unknown_channel",
     }
 
 
 def parse_args(argv: list[str]) -> dict:
-    if len(argv) < 3:
+    if len(argv) != 3 or argv[1].startswith("--") or argv[2].startswith("--"):
         raise SystemExit(
             "usage: verify_outbound_message.py <message.json> <campaign.json>"
         )
@@ -338,9 +344,23 @@ def main(argv: list[str]) -> int:
             + "\n"
         )
         return 2
+    if not isinstance(campaign, dict):
+        sys.stdout.write(
+            json.dumps(
+                error_result(
+                    "campaign.json must be a JSON object",
+                    "TypeError",
+                    ["input_invalid"],
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+        return 2
 
-    message_text = message_obj.get("message") or ""
-    channel = message_obj.get("channel") or ""
+    message_text = str(message_obj.get("message") or "")
+    channel = str(message_obj.get("channel") or "")
     evidence = message_obj.get("personalizationEvidence") or []
 
     checks = [
@@ -355,7 +375,9 @@ def main(argv: list[str]) -> int:
         if c["passed"]:
             continue
         if c["name"] == "message_length":
-            flags.append("message_too_long")
+            flag = c.get("reason") or "message_too_long"
+            if flag not in flags:
+                flags.append(flag)
         elif c["name"] == "evidence_count":
             flags.append("no_personalization_evidence")
         elif c["name"] == "forbidden_claims":
@@ -366,7 +388,9 @@ def main(argv: list[str]) -> int:
             if c.get("fake_claims"):
                 flags.append("fake_familiarity")
         elif c["name"] == "channel_authorized":
-            flags.append("channel_unauthorized")
+            flag = "unknown_channel" if c.get("reason") == "unknown_channel" else "channel_unauthorized"
+            if flag not in flags:
+                flags.append(flag)
 
     passed = all(c["passed"] for c in checks)
     summary = (

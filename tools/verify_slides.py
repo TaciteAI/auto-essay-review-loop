@@ -716,6 +716,7 @@ def build_result(
         "input_file": input_file,
         "passed": passed,
         "checks": checks,
+        "flags": [c["name"] for c in checks if not c["passed"]],
         "summary": summary,
         "metrics": {
             "slide_count": n,
@@ -792,7 +793,7 @@ def parse_args(argv: list[str]) -> dict:
     return out
 
 
-def emit_error(input_file: str, summary: str, exc_name: str) -> None:
+def emit_error(input_file: str, summary: str, exc_name: str, flag: str = "input_error") -> None:
     err = {
         "tool": TOOL_NAME,
         "schema_version": SCHEMA_VERSION,
@@ -800,6 +801,7 @@ def emit_error(input_file: str, summary: str, exc_name: str) -> None:
         "input_file": input_file,
         "passed": False,
         "checks": [],
+        "flags": [flag],
         "summary": summary,
         "error": exc_name,
     }
@@ -819,22 +821,22 @@ def main(argv: list[str]) -> int:
     try:
         opts = parse_args(argv)
     except SystemExit as exc:
-        emit_error(argv[1] if len(argv) > 1 else "", str(exc).strip() or "argument error", "ArgumentError")
+        emit_error(argv[1] if len(argv) > 1 else "", str(exc).strip() or "argument error", "ArgumentError", "argument_error")
         return 2
 
     p = Path(opts["draft_path"])
     if not p.exists():
-        emit_error(str(p), f"input file not found: {p}", "FileNotFoundError")
+        emit_error(str(p), f"input file not found: {p}", "FileNotFoundError", "file_not_found")
         return 2
 
     try:
         slides = load_slides(p)
-    except (UnicodeDecodeError, OSError, zipfile.BadZipFile) as exc:
-        emit_error(str(p), f"could not read draft: {exc}", type(exc).__name__)
+    except (UnicodeDecodeError, OSError, zipfile.BadZipFile, ET.ParseError, KeyError) as exc:
+        emit_error(str(p), f"could not read draft: {exc}", type(exc).__name__, "file_read_error")
         return 2
 
     if not slides:
-        emit_error(str(p), "no slides detected (empty file or unrecognized structure)", "EmptyDeckError")
+        emit_error(str(p), "no slides detected (empty file or unrecognized structure)", "EmptyDeckError", "empty_deck")
         return 2
 
     try:

@@ -177,30 +177,28 @@ the check fired during a hiccup.
 
 1. **Re-run.** Easiest. The check passes the second time in ~80% of cases.
 2. **Add to allowlist.** Create or edit `.linkcheck-allowlist` in the
-   project root with one URL pattern per line. The skill's verification
-   reads this and skips matched URLs. Use sparingly — every allowlisted
-   URL is one you've decided not to check.
-3. **Check the response code in the JSON output.** 503 / 429 / 500 are
-   transient; 404 / 410 / 301-loop are real. The skill marks them
-   differently in `verify_links.json`.
+   project root with one exact domain (e.g. `linkedin.com`) or `https://...`
+   URL glob (e.g. `https://medium.com/*`) per line (`#` comments supported).
+   `verify_links.sh` skips matched external URLs and marks them `allowlisted: true`
+   (internal/private/loopback targets are still blocked for SSRF safety).
+3. **Check `classification` in `verify_links.json`.** `429` / `503` / `500` /
+   timeouts are marked `"classification": "transient"`; `404` / `410` / DNS /
+   redirect loops are marked `"classification": "permanent"`.
 
 ### Market-size false positives
 
-If `market_size_check.py` flags `fantasy_tam` on a real TAM, the issue is
+If `market_size_check.py` flags `fantasy_tam` or `tam_suspicious` on a business plan, the issue is
 usually one of:
 
-- TAM stated without source (the script wants a citation or a methodology
-  paragraph nearby)
-- TAM > $5T (the script's hard cap; override with `--max-tam=10T` if you
-  have actual reason)
-- TAM, SAM, SOM not in decreasing order (e.g., SAM > TAM is a reasoning bug)
+- TAM ≥ \$10T (`fantasy_tam`, hard failure) or \$5T < TAM < \$10T (`tam_suspicious`, non-blocking advisory warning)
+- SOM > 10% of SAM (`som_unrealistic`, non-blocking advisory warning)
+- TAM, SAM, SOM missing or not in strictly increasing order (`SOM < SAM < TAM`; e.g., `SAM > TAM` triggers `nesting_violation`)
+
+*(Note: `market_size_check.py` checks numeric extraction and structural funnel math only — external citation verification is handled separately by `/market-research` + `market_research_fetch.py validate`.)*
 
 The script outputs `flags` in its JSON. Each flag tells you specifically
-what triggered. If you disagree, you can:
-
-1. Re-write the section so the script picks up the citation.
-2. Use `--skip-verification=market_size` (planned for v0.2; in v0.1, edit
-   the verification config in the format skill).
+what triggered. If a regex extracted the wrong number from surrounding prose,
+state `TAM: $X`, `SAM: $Y`, and `SOM: $Z` explicitly on their own lines under `## Market`.
 
 ## Skill says "draft hash mismatch" on resume
 

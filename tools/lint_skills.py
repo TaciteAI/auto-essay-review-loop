@@ -70,6 +70,70 @@ FORMAT_DIRS = {
     "slides",
 }
 
+# Per-format registry of valid `requires_verification` names (Python tool check
+# names + inline SKILL.md hard checks + legacy tool-level aliases).
+KNOWN_VERIFICATION_CHECKS: dict[str, set[str]] = {
+    "blog": {
+        "verify_links",
+        "links_resolve",
+        "h_tag_structure",
+        "word_count",
+        "code_block_sanity",
+    },
+    "social": {
+        "char_count",
+        "link_count",
+        "hashtag_count",
+        "mention_validity",
+    },
+    "linkedin": {
+        "char_count",
+        "link_count",
+        "hashtag_count",
+        "hook_length",
+    },
+    "linkedin-outbound": {
+        "message_length",
+        "evidence_count",
+        "forbidden_claims",
+        "channel_authorized",
+    },
+    "business-plan": {
+        "market_size_check",
+        "tam_sam_som_present",
+        "nesting_correct",
+        "tam_realistic",
+        "som_realistic_capture",
+        "section_presence",
+        "unit_economics_presence",
+        "financial_completeness",
+    },
+    "application": {
+        "questions_found",
+        "all_answers_present",
+        "within_length_limits",
+        "first_sentence_not_question_restate",
+    },
+    "cv": {
+        "page_estimate",
+        "action_verb_first",
+        "quantified_bullets_pct",
+        "cliche_density",
+        "date_format_consistent",
+        "tense_consistency",
+    },
+    "slides": {
+        "slide_count",
+        "words_per_slide_max",
+        "bullets_per_slide_max",
+        "title_length",
+        "title_uniqueness",
+        "notes_coverage",
+        "agenda_or_close",
+        "claim_title_ratio",
+    },
+}
+
 
 def now_iso() -> str:
     return (
@@ -411,6 +475,72 @@ def check_skill_frontmatter(skill_files: list[Path]) -> tuple[dict, list[str]]:
     )
 
 
+def check_persona_verification_refs() -> tuple[dict, list[str]]:
+    """Every check name listed in a persona's `requires_verification: [...]`
+    frontmatter must exist in that format's verification registry."""
+    if not PERSONAS_DIR.is_dir():
+        return (
+            {
+                "name": "persona_verification_refs_valid",
+                "passed": True,
+                "detail": "personas/ not present — skipped",
+            },
+            [],
+        )
+
+    unknown: list[dict] = []
+    checked = 0
+    for fmt_dir in sorted(PERSONAS_DIR.iterdir()):
+        if not fmt_dir.is_dir() or fmt_dir.name not in FORMAT_DIRS:
+            continue
+        allowed = KNOWN_VERIFICATION_CHECKS.get(fmt_dir.name, set())
+        for pf in sorted(fmt_dir.iterdir()):
+            if not pf.is_file() or not pf.name.endswith(".md"):
+                continue
+            try:
+                head = pf.read_text(encoding="utf-8")[:2048]
+            except (OSError, UnicodeDecodeError):
+                continue
+            fm_match = re.match(r"^---\n(.*?)\n---", head, flags=re.DOTALL)
+            if not fm_match:
+                continue
+            req_match = re.search(
+                r"^requires_verification:\s*\[(.*?)\]",
+                fm_match.group(1),
+                flags=re.MULTILINE,
+            )
+            if not req_match:
+                continue
+            checked += 1
+            items = re.findall(r"[\"']([^\"']+)[\"']", req_match.group(1))
+            for item in items:
+                if item not in allowed:
+                    unknown.append(
+                        {
+                            "persona": repo_relative(pf),
+                            "format": fmt_dir.name,
+                            "check": item,
+                        }
+                    )
+
+    passed = not unknown
+    detail = (
+        f"all requires_verification names valid across {checked} persona file(s)"
+        if passed
+        else f"{len(unknown)} unknown requires_verification check(s): "
+        + ", ".join(f"{u['persona']}→{u['check']}" for u in unknown[:5])
+    )
+    return (
+        {
+            "name": "persona_verification_refs_valid",
+            "passed": passed,
+            "detail": detail,
+            "unknown": unknown,
+        },
+        [] if passed else ["unknown_verification_check"],
+    )
+
+
 def main() -> int:
     skill_files = find_skill_files()
     if not skill_files:
@@ -434,11 +564,12 @@ def main() -> int:
         check_dispatcher_table,
         check_umbrella_mentions_siblings,
         check_persona_files,
+        check_persona_verification_refs,
         check_persona_orphans,
         check_skill_frontmatter,
     ):
         try:
-            if fn is check_persona_files:
+            if fn in (check_persona_files, check_persona_verification_refs):
                 check, fs = fn()
             else:
                 check, fs = fn(skill_files)

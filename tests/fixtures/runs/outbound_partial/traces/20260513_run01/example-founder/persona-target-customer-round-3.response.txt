@@ -1,0 +1,1 @@
+Score 9/10 — would reply maybe. Bearer sk-abc123456789012345678901234 in trace should redact.

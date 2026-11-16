@@ -21,17 +21,67 @@ export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 PASS=0
 FAIL=0
 RESULTS=()
-
-# Pick a python invocation that works on Windows (py launcher) or Unix (python3/python)
-PYTHON=""
-for candidate in python3 python py; do
-  if command -v "$candidate" >/dev/null 2>&1; then
-    PYTHON="$candidate"
-    break
+UPDATE_GOLDEN=0
+for _arg in "$@"; do
+  if [ "$_arg" = "--update-golden" ]; then
+    UPDATE_GOLDEN=1
   fi
 done
+
+_CLEANUP_PATHS=()
+_cleanup_all() {
+  local p
+  for p in "${_CLEANUP_PATHS[@]:-}"; do
+    [ -n "$p" ] && rm -rf "$p" 2>/dev/null || true
+  done
+}
+trap _cleanup_all EXIT
+
+# Pick Python >= 3.10 when available across PATH / versioned binaries (fallback >= 3.8),
+# mirroring tools/run.sh so tests and CLI tools execute on the same interpreter.
+py_ge() {
+  local maj="$1"; shift
+  local min="$1"; shift
+  "$@" -c "import sys; sys.exit(0 if sys.version_info >= ($maj, $min) else 1)" >/dev/null 2>&1
+}
+
+PYTHON=""
+if [ -n "${PYTHON_BIN:-}" ] && command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+  PYTHON="$PYTHON_BIN"
+fi
 if [ -z "$PYTHON" ]; then
-  echo "ERROR: no python interpreter found on PATH (tried python3, python, py)"
+  _CANDS=()
+  IFS=':' read -r -a _PDIRS <<< "${PATH:-}"
+  for _d in "${_PDIRS[@]}"; do
+    [ -z "$_d" ] && continue
+    for _b in python3 python; do
+      if [ -x "$_d/$_b" ] && [ ! -d "$_d/$_b" ]; then
+        _CANDS+=("$_d/$_b")
+      fi
+    done
+  done
+  for _v in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python py; do
+    if command -v "$_v" >/dev/null 2>&1; then
+      _CANDS+=("$_v")
+    fi
+  done
+  for _c in "${_CANDS[@]}"; do
+    if py_ge 3 10 "$_c"; then
+      PYTHON="$_c"
+      break
+    fi
+  done
+  if [ -z "$PYTHON" ]; then
+    for _c in "${_CANDS[@]}"; do
+      if py_ge 3 8 "$_c"; then
+        PYTHON="$_c"
+        break
+      fi
+    done
+  fi
+fi
+if [ -z "$PYTHON" ]; then
+  echo "ERROR: no python interpreter found on PATH"
   exit 2
 fi
 
@@ -506,7 +556,7 @@ assert_passed "lint_skills clean run" "true" \
 # notice. Cleanup is unconditional via trap so a mid-test crash doesn't
 # leave the fake persona behind.
 _LINT_ORPHAN="personas/blog/_lint_test_orphan.md"
-trap 'rm -f "$_LINT_ORPHAN" 2>/dev/null || true' EXIT
+_CLEANUP_PATHS+=("$_LINT_ORPHAN")
 cat > "$_LINT_ORPHAN" <<'EOF'
 ---
 name: _lint_test_orphan
@@ -519,13 +569,12 @@ assert_passed "lint_skills detects orphan persona" "false" \
 assert_flag_contains "lint_skills orphan flag" "orphan_persona" \
   bash tools/run.sh lint_skills.py
 rm -f "$_LINT_ORPHAN" 2>/dev/null || true
-trap - EXIT
 
 # Negative test: create a fake sibling skill dir that the umbrella does not
 # reference. The umbrella_mentions_siblings check should fire sibling_drift.
 # Mirrors the orphan-persona pattern with unconditional trap cleanup.
 _LINT_SIBLING_DIR="skills/auto-lint-test-sibling-loop"
-trap 'rm -rf "$_LINT_SIBLING_DIR" 2>/dev/null || true' EXIT
+_CLEANUP_PATHS+=("$_LINT_SIBLING_DIR")
 mkdir -p "$_LINT_SIBLING_DIR"
 cat > "$_LINT_SIBLING_DIR/SKILL.md" <<'EOF'
 ---
@@ -542,7 +591,6 @@ assert_passed "lint_skills detects unreferenced sibling skill" "false" \
 assert_flag_contains "lint_skills sibling_drift flag" "sibling_drift" \
   bash tools/run.sh lint_skills.py
 rm -rf "$_LINT_SIBLING_DIR" 2>/dev/null || true
-trap - EXIT
 
 # --- Regression: verification tools must not crash on non-UTF8 input.
 # Before this fix, count_chars.py and verify_application.py raised
@@ -719,83 +767,504 @@ assert_no_grep_file() {
   fi
 }
 
-# --- generate_run_report (Phase 3) ---
-_OUT_HAPPY="tests/fixtures/runs/outbound_happy"
-_GEN_OUT="$("$PYTHON" tools/generate_run_report.py "$_OUT_HAPPY" 2>&1)" || true
-_GEN_PASSED="$(extract_passed "$_GEN_OUT")"
-if [ "$_GEN_PASSED" = "true" ] && [ -f "$_OUT_HAPPY/report.html" ]; then
-  RESULTS+=("PASS  generate_run_report on outbound_happy writes report.html")
-  PASS=$((PASS+1))
-else
-  RESULTS+=("FAIL  generate_run_report on outbound_happy writes report.html")
-  FAIL=$((FAIL+1))
-fi
+# --- generate_run_report (Phase 3 — hermetic copy in temp dir) ---
+HAS_JINJA="$("$PYTHON" -c 'import jinja2; print("yes")' 2>/dev/null || true)"
+if [ "$HAS_JINJA" = "yes" ]; then
+  _REP_TMP="$REPO_ROOT/tests/tmp/report_suite_$$"
+  _CLEANUP_PATHS+=("$_REP_TMP")
+  mkdir -p "$_REP_TMP/stage"
+  cp -R tests/fixtures/runs "$_REP_TMP/runs"
+  rm -f "$_REP_TMP"/runs/*/report.html 2>/dev/null || true
 
-assert_grep_file "report.html contains funnel counts" "qualified" "$_OUT_HAPPY/report.html"
-assert_grep_file "report.html contains ready-to-send section" "Ready to send" "$_OUT_HAPPY/report.html"
-assert_grep_file "report.html contains in-review section" "In review" "$_OUT_HAPPY/report.html"
-assert_grep_file "report.html contains persona scorecard" "Persona scorecard" "$_OUT_HAPPY/report.html"
-assert_grep_file "report.html contains verification row" "Verification" "$_OUT_HAPPY/report.html"
-assert_grep_file "report.html shows in-progress badge" "IN PROGRESS" "$_OUT_HAPPY/report.html"
-assert_grep_file "report.html contains copy buttons with aria-label" 'aria-label="Copy message' "$_OUT_HAPPY/report.html"
-assert_grep_file "report.html contains run summary" "ready to send" "$_OUT_HAPPY/report.html"
-assert_grep_file "outbound report uses LinkedIn send CTA" "open LinkedIn, send" "$_OUT_HAPPY/report.html"
-assert_no_grep_file "outbound report skips qual-only rejection headers" "rejected for no B2B SaaS signal in headline" "$_OUT_HAPPY/report.html"
-assert_no_grep_file "report.html has no external http URLs" 'http://' "$_OUT_HAPPY/report.html"
-assert_grep_file "report.html escapes script from profile" '&lt;script&gt;' "$_OUT_HAPPY/report.html" || assert_no_grep_file "report.html no raw script tag" '<script>alert' "$_OUT_HAPPY/report.html"
-assert_grep_file "report.html masks secrets in trace" '\[REDACTED\]' "$_OUT_HAPPY/report.html"
-
-_GEN_PROG="$("$PYTHON" tools/generate_run_report.py tests/fixtures/runs/outbound_in_progress 2>&1)" || true
-assert_grep_file "outbound_in_progress has meta refresh" 'http-equiv="refresh"' "tests/fixtures/runs/outbound_in_progress/report.html"
-
-_GEN_DONE="$("$PYTHON" tools/generate_run_report.py tests/fixtures/runs/outbound_completed 2>&1)" || true
-assert_no_grep_file "outbound_completed has NO meta refresh" 'http-equiv="refresh"' "tests/fixtures/runs/outbound_completed/report.html"
-
-_GEN_PART="$("$PYTHON" tools/generate_run_report.py tests/fixtures/runs/outbound_partial 2>&1)" || true
-_PART_PASSED="$(extract_passed "$_GEN_PART")"
-if [ "$_PART_PASSED" = "true" ]; then
-  RESULTS+=("PASS  generate_run_report on outbound_partial exits 0")
-  PASS=$((PASS+1))
-else
-  RESULTS+=("FAIL  generate_run_report on outbound_partial exits 0")
-  FAIL=$((FAIL+1))
-fi
-
-_GEN_ESSAY="$("$PYTHON" tools/generate_run_report.py tests/fixtures/runs/essay_happy 2>&1)" || true
-_ESSAY_PASSED="$(extract_passed "$_GEN_ESSAY")"
-if [ "$_ESSAY_PASSED" = "true" ]; then
-  RESULTS+=("PASS  generate_run_report on essay_happy succeeds")
-  PASS=$((PASS+1))
-else
-  RESULTS+=("FAIL  generate_run_report on essay_happy succeeds")
-  FAIL=$((FAIL+1))
-fi
-
-assert_no_grep_file "essay report has no LinkedIn send CTA" "open LinkedIn, send" "tests/fixtures/runs/essay_happy/report.html"
-assert_grep_file "essay report uses neutral approved CTA" "review the approved draft below" "tests/fixtures/runs/essay_happy/report.html"
-assert_grep_file "essay report uses Approved section heading" 'Approved \(1\)' "tests/fixtures/runs/essay_happy/report.html"
-
-if [ -f "$_OUT_HAPPY/expected_report.html" ] && [ -f "$_OUT_HAPPY/report.html" ]; then
-  if cmp -s "$_OUT_HAPPY/expected_report.html" "$_OUT_HAPPY/report.html" 2>/dev/null; then
-    RESULTS+=("PASS  report.html matches expected_report.html golden snapshot")
+  _OUT_HAPPY="$_REP_TMP/runs/outbound_happy"
+  _GEN_OUT="$("$PYTHON" tools/generate_run_report.py "$_OUT_HAPPY" --review-root "$_REP_TMP/stage" 2>&1)" || true
+  _GEN_PASSED="$(extract_passed "$_GEN_OUT")"
+  if [ "$_GEN_PASSED" = "true" ] && [ -f "$_OUT_HAPPY/report.html" ]; then
+    RESULTS+=("PASS  generate_run_report on outbound_happy writes report.html")
     PASS=$((PASS+1))
   else
-    RESULTS+=("FAIL  report.html golden snapshot mismatch (re-run with --update-golden)")
+    RESULTS+=("FAIL  generate_run_report on outbound_happy writes report.html")
     FAIL=$((FAIL+1))
   fi
+
+  if [ "$UPDATE_GOLDEN" = "1" ] && [ -f "$_OUT_HAPPY/report.html" ]; then
+    cp "$_OUT_HAPPY/report.html" "tests/fixtures/runs/outbound_happy/expected_report.html"
+  fi
+
+  assert_grep_file "report.html contains funnel counts" "qualified" "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html contains ready-to-send section" "Ready to send" "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html contains in-review section" "In review" "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html contains persona scorecard" "Persona scorecard" "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html contains verification row" "Verification" "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html shows in-progress badge" "IN PROGRESS" "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html contains copy buttons with aria-label" 'aria-label="Copy message' "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html contains run summary" "ready to send" "$_OUT_HAPPY/report.html"
+  assert_grep_file "outbound report uses LinkedIn send CTA" "open LinkedIn, send" "$_OUT_HAPPY/report.html"
+  assert_grep_file "outbound fixture retains qual-only rejection input" "qual-only" "$_OUT_HAPPY/03_qualification/rejected_prospects.json"
+  assert_no_grep_file "outbound report skips qual-only rejection headers" "rejected for no B2B SaaS signal in headline" "$_OUT_HAPPY/report.html"
+  assert_no_grep_file "report.html has no external http URLs" 'http://' "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html escapes script from profile" '&lt;script&gt;' "$_OUT_HAPPY/report.html"
+  assert_no_grep_file "report.html no raw script tag" '<script>alert' "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html masks secrets in trace" '\[REDACTED\]' "$_OUT_HAPPY/report.html"
+  assert_grep_file "report.html includes hash-pinned CSP meta" "Content-Security-Policy.*'sha256-" "$_OUT_HAPPY/report.html"
+  assert_no_grep_file "report.html omits bogus Round diff on identical snapshot" 'Round diff' "$_OUT_HAPPY/report.html"
+
+  _GEN_PROG="$("$PYTHON" tools/generate_run_report.py "$_REP_TMP/runs/outbound_in_progress" --review-root "$_REP_TMP/stage" 2>&1)" || true
+  assert_grep_file "outbound_in_progress has meta refresh" 'http-equiv="refresh"' "$_REP_TMP/runs/outbound_in_progress/report.html"
+
+  _GEN_DONE="$("$PYTHON" tools/generate_run_report.py "$_REP_TMP/runs/outbound_completed" --review-root "$_REP_TMP/stage" 2>&1)" || true
+  assert_no_grep_file "outbound_completed has NO meta refresh" 'http-equiv="refresh"' "$_REP_TMP/runs/outbound_completed/report.html"
+
+  _GEN_PART="$("$PYTHON" tools/generate_run_report.py "$_REP_TMP/runs/outbound_partial" --review-root "$_REP_TMP/stage" 2>&1)" || true
+  _PART_PASSED="$(extract_passed "$_GEN_PART")"
+  if [ "$_PART_PASSED" = "true" ]; then
+    RESULTS+=("PASS  generate_run_report on outbound_partial exits 0")
+    PASS=$((PASS+1))
+  else
+    RESULTS+=("FAIL  generate_run_report on outbound_partial exits 0")
+    FAIL=$((FAIL+1))
+  fi
+  assert_grep_file "outbound_partial renders partial banner" "Partial run" "$_REP_TMP/runs/outbound_partial/report.html"
+
+  _GEN_ESSAY="$("$PYTHON" tools/generate_run_report.py "$_REP_TMP/runs/essay_happy" --review-root "$_REP_TMP/stage" 2>&1)" || true
+  _ESSAY_PASSED="$(extract_passed "$_GEN_ESSAY")"
+  if [ "$_ESSAY_PASSED" = "true" ]; then
+    RESULTS+=("PASS  generate_run_report on essay_happy succeeds")
+    PASS=$((PASS+1))
+  else
+    RESULTS+=("FAIL  generate_run_report on essay_happy succeeds")
+    FAIL=$((FAIL+1))
+  fi
+
+  assert_no_grep_file "essay report has no LinkedIn send CTA" "open LinkedIn, send" "$_REP_TMP/runs/essay_happy/report.html"
+  assert_no_grep_file "essay report has no outbound ready-to-send summary" "ready to send" "$_REP_TMP/runs/essay_happy/report.html"
+  assert_no_grep_file "essay_happy has zero missing-REVIEW_STATE warnings" "not found.*REVIEW_STATE" "$_REP_TMP/runs/essay_happy/report.html"
+  assert_grep_file "essay report uses neutral approved CTA" "review the approved draft below" "$_REP_TMP/runs/essay_happy/report.html"
+  assert_grep_file "essay report uses Approved section heading" 'Approved \(1\)' "$_REP_TMP/runs/essay_happy/report.html"
+  assert_grep_file "essay report renders Persona scorecard" "Persona scorecard" "$_REP_TMP/runs/essay_happy/report.html"
+  assert_grep_file "essay report loads approved draft body" "Essay draft fixture" "$_REP_TMP/runs/essay_happy/report.html"
+
+  if [ -f "tests/fixtures/runs/outbound_happy/expected_report.html" ] && [ -f "$_OUT_HAPPY/report.html" ]; then
+    if cmp -s "tests/fixtures/runs/outbound_happy/expected_report.html" "$_OUT_HAPPY/report.html" 2>/dev/null; then
+      RESULTS+=("PASS  report.html matches expected_report.html golden snapshot")
+      PASS=$((PASS+1))
+    else
+      RESULTS+=("FAIL  report.html golden snapshot mismatch (re-run with --update-golden)")
+      FAIL=$((FAIL+1))
+    fi
+  else
+    RESULTS+=("FAIL  expected_report.html golden snapshot missing")
+    FAIL=$((FAIL+1))
+  fi
+
+  _GEN_MISSING_EXIT=0
+  _GEN_MISSING="$("$PYTHON" tools/generate_run_report.py "$REPO_ROOT/tests/fixtures/__no_such_run_dir__" --review-root "$_REP_TMP/stage" 2>&1)" || _GEN_MISSING_EXIT=$?
+  if [ "${_GEN_MISSING_EXIT:-0}" = "2" ]; then
+    RESULTS+=("PASS  generate_run_report missing run_dir exits 2")
+    PASS=$((PASS+1))
+  else
+    RESULTS+=("FAIL  generate_run_report missing run_dir exits 2  (exit=${_GEN_MISSING_EXIT:-0})")
+    FAIL=$((FAIL+1))
+  fi
+
+  # Cross-run --index + error isolation + security regressions (Issues #4, #5, #6, #7)
+  assert_python_ok "report security: universal finalize masks secrets everywhere without double-escaping" "
+import json, tempfile, shutil
+from pathlib import Path
+from tools.report_adapters import make_jinja_env
+from tools.generate_run_report import generate_single_run, write_index
+
+d = Path(tempfile.mkdtemp())
+try:
+    stage = d / 'stage'
+    run_dir = stage / 'outbound' / 'runs' / '20260513_120000_sec'
+    (run_dir / '02_enrichment').mkdir(parents=True)
+    (run_dir / '03_qualification').mkdir(parents=True)
+    (run_dir / '04_messages').mkdir(parents=True)
+    (run_dir / '05_verification').mkdir(parents=True)
+    (run_dir / '06_exports').mkdir(parents=True)
+    (run_dir / 'traces' / 'r1' / 'alice').mkdir(parents=True)
+
+    (run_dir / 'RUN.json').write_text(json.dumps({
+        'skill': 'linkedin-outbound',
+        'status': 'in_progress',
+        'run_id': '20260513_120000_sec',
+        'campaign_name': 'R&D <test>',
+        'started_at': '2026-05-13T12:00:00Z',
+    }), encoding='utf-8')
+    (run_dir / '02_enrichment' / 'enriched_profiles.normalized.json').write_text(json.dumps([
+        {'profileUrl': 'javascript:alert(1)', 'profile_slug': 'alice', 'fullName': 'Alice & Bob'}
+    ]), encoding='utf-8')
+    (run_dir / '03_qualification' / 'qualified_prospects.json').write_text(json.dumps([
+        {'profile_slug': 'alice', 'fitScore': 9, 'reasonMatchedIcp': 'key sk-secret123456789012345678'}
+    ]), encoding='utf-8')
+    (run_dir / '03_qualification' / 'rejected_prospects.json').write_text('[]', encoding='utf-8')
+    (run_dir / '04_messages' / 'candidate_messages.jsonl').write_text(json.dumps({
+        'profile_slug': 'alice', 'round': 1, 'message': 'Hello A&B token apify_api_1234567890123456'
+    }) + '\n', encoding='utf-8')
+    (run_dir / '06_exports' / 'approved_messages.jsonl').write_text(json.dumps({
+        'profile_slug': 'alice', 'message': 'Hello A&B token apify_api_1234567890123456'
+    }) + '\n', encoding='utf-8')
+    (run_dir / 'prospect_state.jsonl').write_text(json.dumps({
+        'profile_slug': 'alice', 'status': 'approved', 'round': 1, 'timestamp': '2026-05-13T12:10:00Z'
+    }) + '\n', encoding='utf-8')
+    # Secret crossing 5KB boundary
+    boundary_trace = ('x' * 5110) + 'Bearer sk-boundary98765432109876543210'
+    (run_dir / 'traces' / 'r1' / 'alice' / 'persona-spam-filter-round-1.response.txt').write_text(
+        boundary_trace, encoding='utf-8'
+    )
+
+    # Broken sibling run for index error isolation
+    bad_dir = stage / 'outbound' / 'runs' / '20260513_130000_broken'
+    bad_dir.mkdir(parents=True)
+    (bad_dir / 'RUN.json').write_text('[1, 2, 3]', encoding='utf-8')
+
+    env = make_jinja_env(Path('templates/report'))
+    rep = generate_single_run(run_dir, env)
+    # All prospects terminal + exports present => inferred completed despite RUN.json in_progress
+    assert rep.status == 'completed', rep.status
+    html = (run_dir / 'report.html').read_text(encoding='utf-8')
+    assert 'javascript:alert' not in html
+    assert 'sk-secret' not in html
+    assert 'apify_api_' not in html
+    assert 'sk-boundary' not in html
+    assert 'Alice &amp; Bob' in html
+    assert 'Alice &amp;amp; Bob' not in html
+    assert 'R&amp;D &lt;test&gt;' in html
+    assert 'http-equiv=\"refresh\"' not in html
+
+    idx = write_index(stage, env).read_text(encoding='utf-8')
+    assert '20260513_120000_sec' in idx or 'R&amp;D &lt;test&gt;' in idx
+    assert 'ERROR' in idx
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+"
+
+  assert_python_ok "market_research adapter preserves 13 checks on failure and formats dict topic" "
+import json, tempfile, shutil
+from pathlib import Path
+from tools.report_adapters.market_research import build
+
+d = Path(tempfile.mkdtemp())
+try:
+    (d / 'RUN.json').write_text(json.dumps({'skill': 'market-research', 'run_id': 'mr-1'}), encoding='utf-8')
+    (d / 'RESEARCH_PLAN.json').write_text(json.dumps({
+        'topic': {'category': 'AI Code Review', 'icp': 'VP Eng', 'geo': 'US'},
+        'timestamp': '2026-05-13T10:00:00Z'
+    }), encoding='utf-8')
+    (d / 'MARKET_RESEARCH.md').write_text('# Market Research: AI Code Review\n', encoding='utf-8')
+    (d / 'MARKET_RESEARCH.json').write_text(json.dumps({
+        'passed': False,
+        'flags': ['missing_section'],
+        'checks': [{'name': f'chk_{i}', 'passed': i > 0, 'detail': 'd'} for i in range(13)],
+        'timestamp': '2026-05-13T10:05:00Z'
+    }), encoding='utf-8')
+    run = build(d)
+    assert run.campaign == 'AI Code Review', run.campaign
+    assert len(run.rejected_items) == 1 and not run.items
+    assert len(run.rejected_items[0].rounds[0].checks) == 13
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+"
 else
-  RESULTS+=("FAIL  expected_report.html golden snapshot missing")
-  FAIL=$((FAIL+1))
+  RESULTS+=("SKIP  generate_run_report suite  (Jinja2 not installed)")
 fi
 
-_GEN_MISSING="$("$PYTHON" tools/generate_run_report.py "$REPO_ROOT/tests/fixtures/__no_such_run_dir__" 2>&1)" || _GEN_MISSING_EXIT=$?
-if [ "${_GEN_MISSING_EXIT:-0}" = "2" ]; then
-  RESULTS+=("PASS  generate_run_report missing run_dir exits 2")
-  PASS=$((PASS+1))
-else
-  RESULTS+=("FAIL  generate_run_report missing run_dir exits 2  (exit=${_GEN_MISSING_EXIT:-0})")
-  FAIL=$((FAIL+1))
-fi
+# --- Regression suite for Issues #3-#12 (CLI verifiers, SSRF, enrichment, packaging) ---
+assert_python_ok "tools/run.sh emits valid JSON on stdout with exit 2 when script missing" "
+import json, subprocess
+proc = subprocess.run(['bash', 'tools/run.sh', '__missing_tool__.py'], capture_output=True, text=True)
+assert proc.returncode == 2, proc.returncode
+data = json.loads(proc.stdout)
+assert data['passed'] is False and data['error'] == 'FileNotFoundError'
+"
+
+assert_python_ok "generate_run_report handles missing jinja2 with clean JSON exit 2" "
+import json, subprocess, sys
+code = (
+    'import builtins, sys; real_imp = builtins.__import__; '
+    'builtins.__import__ = lambda n, *a, **k: (_ for _ in ()).throw(ModuleNotFoundError(\"No module named jinja2\", name=\"jinja2\")) if n in (\"jinja2\", \"markupsafe\") else real_imp(n, *a, **k); '
+    'from tools.generate_run_report import main; sys.exit(main([\"generate_run_report.py\", \"--index\"]))'
+)
+proc = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)
+assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+data = json.loads(proc.stdout)
+assert data['passed'] is False and 'missing_dependency' in data['flags']
+"
+
+assert_passed "count_chars accepts --format before path" "true" \
+  "$PYTHON" tools/count_chars.py --format=x tests/fixtures/social/good_x_post.txt
+assert_passed "count_chars accepts separated --format x" "true" \
+  "$PYTHON" tools/count_chars.py --format x tests/fixtures/social/good_x_post.txt
+
+assert_python_ok "market_size_check advisory flags keep passed == all(c.passed) and JSON CLI errors" "
+import json, subprocess, sys, tempfile, os
+from tools.market_size_check import check
+
+res = check('TAM: \$7T\nSAM: \$500B\nSOM: \$100B\n', web_search=False)
+assert res['passed'] is True
+assert 'tam_suspicious' in res['flags'] and 'som_unrealistic' in res['flags']
+assert all(c['passed'] for c in res['checks'])
+
+proc = subprocess.run([sys.executable, 'tools/market_size_check.py', '--bad-flag'], capture_output=True, text=True)
+assert proc.returncode == 2
+err = json.loads(proc.stdout)
+assert err['passed'] is False and 'argument_error' in err['flags']
+
+fd, bad_p = tempfile.mkstemp(suffix='.md')
+os.write(fd, b'\xff\xfe\x00bad')
+os.close(fd)
+try:
+    proc2 = subprocess.run([sys.executable, 'tools/market_size_check.py', bad_p], capture_output=True, text=True)
+    assert proc2.returncode == 2
+    assert json.loads(proc2.stdout)['passed'] is False
+    proc3 = subprocess.run([sys.executable, 'tools/market_research_fetch.py', 'validate', '--input', bad_p], capture_output=True, text=True)
+    assert proc3.returncode == 2
+    assert json.loads(proc3.stdout)['passed'] is False
+finally:
+    os.unlink(bad_p)
+"
+
+assert_python_ok "verify_links: balanced parens, code-block skip, SSRF redirect block, and allowlist" "
+import json, os, subprocess, tempfile
+from pathlib import Path
+
+d = Path(tempfile.mkdtemp())
+try:
+    allow = d / '.linkcheck-allowlist'
+    allow.write_text('# comment\nlinkedin.com\nhttps://medium.com/allowed/*\n', encoding='utf-8')
+
+    md = d / 'post.md'
+    md.write_text('''# Technical Post
+See [Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)) and [Profile](https://www.linkedin.com/in/alice/).
+Also [Allowed Glob](https://medium.com/allowed/post-1).
+
+\`\`\`bash
+curl http://localhost:8000/internal
+curl https://broken.example/in-code-fence
+\`\`\`
+
+Inline \`http://127.0.0.1:9000/metrics\` should also be ignored.
+''', encoding='utf-8')
+
+    mock = json.dumps({
+        'dns': {'en.wikipedia.org': ['198.35.26.96'], 'www.linkedin.com': ['108.174.10.10'], 'medium.com': ['162.159.152.4']},
+        'responses': {'https://en.wikipedia.org/wiki/Rust_(programming_language)': {'status': 200}}
+    })
+    env = dict(os.environ, VERIFY_LINKS_MOCK_JSON=mock)
+    proc = subprocess.run(['bash', 'tools/verify_links.sh', str(md), f'--allowlist={allow}'], capture_output=True, text=True, env=env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    out = json.loads(proc.stdout)
+    assert out['passed'] is True and len(out['checks']) == 3, out
+
+    # SSRF via 302 redirect to 127.0.0.1 must fail with blocked_url even if allowlist is present
+    ssrf_md = d / 'ssrf.md'
+    ssrf_md.write_text('[Bounce](https://public.test-host.org/start)\n', encoding='utf-8')
+    mock_ssrf = json.dumps({
+        'dns': {'public.test-host.org': ['93.184.216.34']},
+        'responses': {'https://public.test-host.org/start': {'status': 302, 'location': 'http://127.0.0.1:8080/admin'}}
+    })
+    env2 = dict(os.environ, VERIFY_LINKS_MOCK_JSON=mock_ssrf)
+    proc2 = subprocess.run(['bash', 'tools/verify_links.sh', str(ssrf_md)], capture_output=True, text=True, env=env2)
+    assert proc2.returncode == 1
+    out2 = json.loads(proc2.stdout)
+    assert out2['passed'] is False and 'blocked_url' in out2['flags'], out2
+finally:
+    import shutil
+    shutil.rmtree(d, ignore_errors=True)
+"
+
+assert_python_ok "enrich_profiles: 0-match fails cleanly, publicIdentifier works, and non-ASCII/dup names do not collide" "
+import json, os, shutil, tempfile
+from pathlib import Path
+import tools.enrich_profiles as ep
+
+d = Path(tempfile.mkdtemp())
+try:
+    camp = d / 'campaign.json'
+    camp.write_text(json.dumps({
+        'profileUrls': [
+            'https://linkedin.com/in/Alice-Founder?trk=1',
+            'https://uk.linkedin.com/in/bob-founder/',
+            'https://www.linkedin.com/in/%E5%BC%A0%E4%B8%89/',
+            'https://www.linkedin.com/in/%E6%9D%8E%E5%9B%9B/',
+        ],
+        'channels': {'email': 'false', 'phone': False}
+    }), encoding='utf-8')
+    out_dir = d / '02_enrichment'
+    out_dir.mkdir()
+    # Stale file that must be overwritten on 0 matches
+    (out_dir / 'enriched_profiles.normalized.json').write_text('[{\"stale\": true}]', encoding='utf-8')
+
+    old_tok = os.environ.get('APIFY_TOKEN')
+    os.environ['APIFY_TOKEN'] = 'test_token_value_12345'
+    orig_call = ep.call_apify_with_retry
+    try:
+        # 1) Non-empty raw records, 0 matching URLs -> passed=False, normalized=[]
+        ep.call_apify_with_retry = lambda **kw: ([{'profileUrl': 'https://www.linkedin.com/in/someone-else/', 'fullName': 'Other'}], [])
+        rc = ep.main(['enrich_profiles.py', str(camp), f'--out-dir={out_dir}'])
+        assert rc == 1, rc
+        assert json.loads((out_dir / 'enriched_profiles.normalized.json').read_text(encoding='utf-8')) == []
+
+        # 2) publicIdentifier + subdomain + non-ASCII + duplicate fullName -> 4 unique slugs, string 'false' strips email
+        ep.call_apify_with_retry = lambda **kw: ([
+            {'publicIdentifier': 'alice-founder', 'fullName': 'Same Name', 'email': 'alice@x.com'},
+            {'url': 'https://www.linkedin.com/in/bob-founder', 'fullName': 'Same Name'},
+            {'profileUrl': 'https://www.linkedin.com/in/%E5%BC%A0%E4%B8%89/', 'fullName': '张三'},
+            {'profileUrl': 'https://www.linkedin.com/in/%E6%9D%8E%E5%9B%9B/', 'fullName': '李四'},
+        ], [])
+        rc2 = ep.main(['enrich_profiles.py', str(camp), f'--out-dir={out_dir}'])
+        assert rc2 == 0, rc2
+        norm = json.loads((out_dir / 'enriched_profiles.normalized.json').read_text(encoding='utf-8'))
+        assert len(norm) == 4
+        slugs = [r['profile_slug'] for r in norm]
+        assert len(set(slugs)) == 4 and 'unknown' not in slugs, slugs
+        assert norm[0]['email'] is None
+    finally:
+        ep.call_apify_with_retry = orig_call
+        if old_tok is None:
+            os.environ.pop('APIFY_TOKEN', None)
+        else:
+            os.environ['APIFY_TOKEN'] = old_tok
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+"
+
+assert_python_ok "verify_outbound_message supports authorized phone channel and flags unknown_channel" "
+import json, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+d = Path(tempfile.mkdtemp())
+try:
+    camp = d / 'camp.json'
+    camp.write_text(json.dumps({'channels': {'email': False, 'phone': True}}), encoding='utf-8')
+    msg = d / 'msg.json'
+    msg.write_text(json.dumps({
+        'channel': 'phone',
+        'message': 'Hi Dana — saw your SDR hiring post at Acme. Open to a quick 5-min chat Tuesday?',
+        'personalizationEvidence': ['hiring SDRs at Acme']
+    }), encoding='utf-8')
+    p1 = subprocess.run([sys.executable, 'tools/verify_outbound_message.py', str(msg), str(camp)], capture_output=True, text=True)
+    assert p1.returncode == 0, p1.stdout
+    assert json.loads(p1.stdout)['passed'] is True
+
+    # String 'false' must NOT authorize phone
+    camp_str = d / 'camp_str.json'
+    camp_str.write_text(json.dumps({'channels': {'phone': 'false'}}), encoding='utf-8')
+    p2 = subprocess.run([sys.executable, 'tools/verify_outbound_message.py', str(msg), str(camp_str)], capture_output=True, text=True)
+    assert p2.returncode == 1
+    assert 'channel_unauthorized' in json.loads(p2.stdout)['flags']
+
+    # Unknown channel emits unknown_channel, not message_too_long
+    msg_unk = d / 'msg_unk.json'
+    msg_unk.write_text(json.dumps({'channel': 'carrier_pigeon', 'message': 'Hi', 'personalizationEvidence': ['x']}), encoding='utf-8')
+    p3 = subprocess.run([sys.executable, 'tools/verify_outbound_message.py', str(msg_unk), str(camp)], capture_output=True, text=True)
+    assert p3.returncode == 1
+    flags3 = json.loads(p3.stdout)['flags']
+    assert 'unknown_channel' in flags3 and 'message_too_long' not in flags3, flags3
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+"
+
+assert_python_ok "search_linkedin_profiles and init_review_run smoke tests" "
+import json, os, shutil, tempfile
+from pathlib import Path
+import tools.search_linkedin_profiles as slp
+import tools.init_review_run as irr
+
+d = Path(tempfile.mkdtemp())
+try:
+    camp = d / 'camp.json'
+    camp.write_text(json.dumps({
+        'profileUrls': [],
+        'lead_search': {
+            'actor': 'harvestapi/linkedin-profile-search',
+            'input': {'searchQuery': 'founder'},
+            'exclude_author_keywords': ['consultant']
+        }
+    }), encoding='utf-8')
+    old_tok = os.environ.get('APIFY_TOKEN')
+    os.environ['APIFY_TOKEN'] = 'tok_test'
+    orig_actor = slp.call_apify_actor
+    try:
+        slp.call_apify_actor = lambda **kw: ([
+            {'profileUrl': 'https://uk.linkedin.com/in/Founder-One?trk=abc', 'headline': 'SaaS Founder'},
+            {'profileUrl': 'https://www.linkedin.com/in/coach-two/', 'headline': 'Fractional Consultant'},
+        ], None, 200)
+        rc = slp.main(['search_linkedin_profiles.py', str(camp), f'--out-dir={d}/01_discovery', f'--campaign-out-dir={d}/00_campaign'])
+        assert rc == 0
+        disc = json.loads((d / '01_discovery' / 'discovered_profile_urls.json').read_text(encoding='utf-8'))
+        assert disc == ['https://www.linkedin.com/in/founder-one/'], disc
+    finally:
+        slp.call_apify_actor = orig_actor
+        if old_tok is None:
+            os.environ.pop('APIFY_TOKEN', None)
+        else:
+            os.environ['APIFY_TOKEN'] = old_tok
+
+    stage = d / 'review-stage'
+    assert irr.main(['init_review_run.py', 'init', '--skill=blog', '--draft=drafts/post1.md', f'--stage-dir={stage}', '--timestamp=20260513_100000']) == 0
+    (stage / 'REVIEW_STATE.json').write_text(json.dumps({'format': 'blog', 'round': 2, 'status': 'completed', 'outcome': 'approved'}), encoding='utf-8')
+    (stage / 'blog_approved_1.md').write_text('# Old Approved\n', encoding='utf-8')
+    assert irr.main(['init_review_run.py', 'finalize', '--status=approved', f'--approved-file={stage}/blog_approved_1.md', f'--stage-dir={stage}']) == 0
+    # Second run archives first flat run AND cleans prior flat REVIEW_STATE/approved files!
+    assert irr.main(['init_review_run.py', 'init', '--skill=cv', '--draft=drafts/cv.md', f'--stage-dir={stage}', '--timestamp=20260513_110000']) == 0
+    archived = list((stage / 'blog' / 'runs').glob('*/RUN.json'))
+    assert len(archived) == 1, archived
+    assert not (stage / 'REVIEW_STATE.json').exists()
+    assert not (stage / 'blog_approved_1.md').exists()
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+"
+
+assert_python_ok "post-review regressions: preserved-slug collision, Unicode URL encoding, repo-relative draft_path, and stall cache expiry" "
+import json, os, shutil, tempfile
+from pathlib import Path
+import tools.enrich_profiles as ep
+from tools.verify_links import _encode_request_target, _ascii_host
+from tools.report_adapters._review_loop import ReviewLoopConfig, build_review_loop
+
+assert _encode_request_target('/café/guide', 'q=über&x=1%202') == '/caf%C3%A9/guide?q=%C3%BCber&x=1%202'
+assert _ascii_host('bücher.de') == 'xn--bcher-kva.de'
+
+d = Path(tempfile.mkdtemp())
+try:
+    # Preserved slug 'alice' owned by bob-url must not collide when new /in/alice/ is added before bob-url
+    camp = d / 'camp.json'
+    camp.write_text(json.dumps({
+        'profileUrls': [
+            'https://www.linkedin.com/in/alice/',
+            'https://www.linkedin.com/in/bob/',
+        ]
+    }), encoding='utf-8')
+    out_dir = d / '02_enrichment'
+    out_dir.mkdir()
+    (d / 'prospect_state.jsonl').write_text(json.dumps({
+        'profileUrl': 'https://www.linkedin.com/in/bob/',
+        'profile_slug': 'alice',
+        'status': 'qualified',
+    }) + '\n', encoding='utf-8')
+    old_tok = os.environ.get('APIFY_TOKEN')
+    os.environ['APIFY_TOKEN'] = 'tok_test'
+    orig_call = ep.call_apify_with_retry
+    try:
+        ep.call_apify_with_retry = lambda **kw: ([
+            {'profileUrl': 'https://www.linkedin.com/in/alice/', 'fullName': 'Alice New'},
+            {'profileUrl': 'https://www.linkedin.com/in/bob/', 'fullName': 'Bob Existing'},
+        ], [])
+        assert ep.main(['enrich_profiles.py', str(camp), f'--out-dir={out_dir}']) == 0
+        rows = json.loads((out_dir / 'enriched_profiles.normalized.json').read_text(encoding='utf-8'))
+        slugs = [r['profile_slug'] for r in rows]
+        assert len(set(slugs)) == 2 and rows[1]['profile_slug'] == 'alice', rows
+    finally:
+        ep.call_apify_with_retry = orig_call
+        if old_tok is None:
+            os.environ.pop('APIFY_TOKEN', None)
+        else:
+            os.environ['APIFY_TOKEN'] = old_tok
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+"
 
 # --- Summary ---
 echo

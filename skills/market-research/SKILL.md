@@ -58,7 +58,7 @@ This skill follows a five-phase contract: **Phase 0 (intake) → Phase 1 (plan) 
    - If it ends in `.md` and the file exists, treat it as a plan path. `cat` the first 8KB.
    - Otherwise treat the entire argument string (up to the first `--`) as a free-text topic.
 2. Parse `-- geo:`, `-- icp:`, `-- depth:` flags. Defaults: `geo=global`, `icp=auto`, `depth=balanced`.
-3. Create `OUTPUT_DIR` and `RAW_DIR` if missing (`mkdir -p`).
+3. Create `OUTPUT_DIR` and `RAW_DIR` if missing (`mkdir -p`), and initialize a report run folder under `review-stage/market-research/runs/<run_id>/` via `bash tools/run.sh init_review_run.py init --skill=market-research --draft="$INPUT"` (capture `run_dir` from stdout JSON).
 4. If `OUTPUT_DOC` already exists and is <24h old, ask the user once: "Existing `MARKET_RESEARCH.md` from {timestamp} — refresh, append, or abort?" Default to **abort**; the user must explicitly say `refresh` or `append`.
 
 ## Phase 1 — Build research plan
@@ -274,7 +274,8 @@ If any non-warning flag fires AND Phase 3.5 has not been used yet, run Phase 3.5
 1. Write `OUTPUT_DOC` (overwrite of canonical alias).
 2. Copy to `TIMESTAMPED_COPY` (immutable archive — never overwritten, per [output-versioning.md](../shared-references/output-versioning.md)).
 3. Append a row to [output-manifest.md](../shared-references/output-manifest.md) format manifest at `market-research/MANIFEST.md`: `{timestamp} | {topic_slug} | {depth} | {flags} | {output_path}`.
-4. Print to the user:
+4. Finalize the HTML report run (`bash tools/run.sh init_review_run.py finalize --run-dir="$RUN_DIR" --status=approved|rejected`) and generate `report.html` + `review-stage/index.html` (`bash tools/run.sh generate_run_report.py "$RUN_DIR" || true`) per [report-model.md](../shared-references/report-model.md).
+5. Print to the user:
    - One-line summary (`X competitors, $XB TAM range, N sources`).
    - The path to `OUTPUT_DOC`.
    - Any non-warning flags that fired.
@@ -358,4 +359,4 @@ The trace is the audit answer to "why does this MARKET_RESEARCH.md make this cla
 
 ---
 
-See also: [tools/market_research_fetch.py](../../tools/market_research_fetch.py), [auto-business-plan-review-loop/SKILL.md](../auto-business-plan-review-loop/SKILL.md), [shared-references/verification-protocols.md](../shared-references/verification-protocols.md), [shared-references/output-versioning.md](../shared-references/output-versioning.md).
+See also: [tools/market_research_fetch.py](../../tools/market_research_fetch.py), [auto-business-plan-review-loop/SKILL.md](../auto-business-plan-review-loop/SKILL.md), [shared-references/verification-protocols.md](../shared-references/verification-protocols.md), [shared-references/output-versioning.md](../shared-references/output-versioning.md), [shared-references/report-model.md](../shared-references/report-model.md).

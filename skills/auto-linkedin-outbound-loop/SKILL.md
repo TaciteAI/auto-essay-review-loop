@@ -20,7 +20,7 @@ verify (objective gates) → export approved CSV/JSONL
 /auto-linkedin-outbound-loop campaigns/acme_q2.json
 ```
 
-The outer pipeline is multi-prospect. The inner loop per prospect follows phases A–E from [`shared-references/loop-contract.md`](../shared-references/loop-contract.md) — verification in Phase B.7, fresh threads per persona per round per [`reviewer-independence.md`](../shared-references/reviewer-independence.md), persona schema per [`persona-library.md`](../shared-references/persona-library.md), verification JSON shape per [`verification-protocols.md`](../shared-references/verification-protocols.md), audit trail per [`output-manifest.md`](../shared-references/output-manifest.md).
+The outer pipeline is multi-prospect. The inner loop per prospect follows phases A–E from [`shared-references/loop-contract.md`](../shared-references/loop-contract.md) — verification in Phase B.7, fresh threads per persona per round per [`reviewer-independence.md`](../shared-references/reviewer-independence.md), persona schema per [`persona-library.md`](../shared-references/persona-library.md), verification JSON shape per [`verification-protocols.md`](../shared-references/verification-protocols.md), audit trail per [`output-manifest.md`](../shared-references/output-manifest.md), HTML report contract per [`report-model.md`](../shared-references/report-model.md).
 
 ## Context: $ARGUMENTS
 
@@ -247,7 +247,7 @@ Produces:
 - `{RUN_DIR}/03_qualification/qualified_prospects.json` — score ≥ `min_score`, no hard disqualifiers.
 - `{RUN_DIR}/03_qualification/rejected_prospects.json` — everything else, with explicit reasons.
 
-If `qualified_count == 0`, stop and surface the rejection examples to the user. Persona reviews are expensive; do not run them on no-fit prospects.
+If `qualified_count == 0`, finalize `RUN.json` (`bash tools/run.sh outbound_state.py finalize --out-dir={RUN_DIR} --status=completed --reason=zero_qualified`), refresh `report.html`, stop, and surface the rejection examples to the user. Persona reviews are expensive; do not run them on no-fit prospects.
 
 ### Phase 3 — init batch state
 
@@ -265,7 +265,7 @@ Creates `prospect_state.jsonl` with one row per qualified prospect, status=`qual
 
 For each prospect in `to_continue` (resume plan) or every row in `prospect_state.jsonl` (fresh start):
 
-1. **Draft.** Generate a candidate message using the [Drafting prompt](#drafting-prompt-first-touch-message) below. Append the candidate as a JSONL row to `{RUN_DIR}/04_messages/candidate_messages.jsonl`.
+1. **Draft.** Generate a candidate message using the [Drafting prompt](#drafting-prompt-first-touch-message) below. Append the candidate as a JSONL row (including `"round": 1`, and `"round": N` on subsequent revisions) to `{RUN_DIR}/04_messages/candidate_messages.jsonl`.
 2. **Update state.** `outbound_state.py update <slug>` with `status="drafting"`, `message_hash=sha256(message)`.
 3. **Inner loop (rounds 1..MAX_ROUNDS):** phases A → B → B.7 → C → E from `loop-contract.md`. Details below.
 4. **Terminate the prospect.** On approval, append to `approved_messages.jsonl` and write the state row with `status="approved"`. On MAX_ROUNDS without approval, append to `rejected_messages.jsonl` with the persona blockers and write `status="rejected"`.
@@ -279,7 +279,11 @@ After every prospect terminates:
    profileUrl,firstName,company,channel,message,reasonMatchedIcp,personalizationEvidence,status
    ```
 2. Write a final summary to `AUTO_REVIEW.md` (table of per-prospect rounds and outcomes).
-3. Print to the user:
+3. Finalize `RUN.json` so `report.html` exits live-watch mode and `review-stage/index.html` records final status:
+   ```bash
+   bash tools/run.sh outbound_state.py finalize --out-dir="$RUN_DIR"
+   ```
+4. Print to the user:
    ```
    Outbound run complete:
      prospects enriched:  N
@@ -294,15 +298,17 @@ After every prospect terminates:
 ### Phase 6 — HTML report (live-watch + final)
 
 Generate a self-contained `report.html` in the run directory and refresh
-`review-stage/index.html`. Report generation **never blocks the pipeline** —
+`review-stage/index.html` per [`report-model.md`](../shared-references/report-model.md). Report generation **never blocks the pipeline** —
 log and continue on failure.
 
 After **each prospect terminates** (Phase 4 step 4) and after **Phase 5 export**:
 
 ```bash
-bash tools/run.sh generate_run_report.py "$RUN_DIR" 2>&1 | tee -a "$RUN_DIR/MANIFEST.md" || \
+bash tools/run.sh generate_run_report.py "$RUN_DIR" > "$RUN_DIR/.last_report.json" || \
     echo "WARN: report generation failed (exit $?); run artifacts still at $RUN_DIR"
 ```
+
+Append a standard Markdown row to `MANIFEST.md` (never pipe JSON stdout directly into `MANIFEST.md`).
 
 While `RUN.json` has `"status": "in_progress"`, the report includes a
 `<meta http-equiv="refresh" content="5">` tag so opening `report.html` in a

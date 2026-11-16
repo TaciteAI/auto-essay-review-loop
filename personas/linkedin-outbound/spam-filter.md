@@ -2,6 +2,7 @@
 name: spam-filter
 format: linkedin-outbound
 schema_version: 1
+weight: 1.0
 veto: ["spammy", "creepy", "mass_sent"]
 requires_verification: ["message_length", "forbidden_claims"]
 ---

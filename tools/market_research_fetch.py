@@ -218,7 +218,22 @@ def _build_fetch_targets(topic: dict[str, Any], depth: str) -> list[dict[str, An
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
-    topic = _build_topic(args.input, args.icp, args.geo)
+    try:
+        topic = _build_topic(args.input, args.icp, args.geo)
+    except (OSError, UnicodeDecodeError) as e:
+        _emit({
+            "tool": TOOL_NAME,
+            "schema_version": SCHEMA_VERSION,
+            "phase": "plan",
+            "passed": False,
+            "checks": [],
+            "flags": ["file_read_error"],
+            "error": f"could not read input: {e}",
+            "summary": f"could not read input: {e}",
+            "input_file": args.input,
+            "timestamp": _now_iso(),
+        })
+        return 2
     queries = _build_queries(topic, args.depth)
     fetch_targets = _build_fetch_targets(topic, args.depth)
 
@@ -422,7 +437,8 @@ def _check_staleness(text: str, budget_months: int) -> tuple[dict[str, Any], lis
         return (
             {
                 "name": "citation_staleness",
-                "passed": False,
+                "passed": True,
+                "warning": True,
                 "detail": f"all dated citations older than {cutoff} (oldest {min(stale)}, newest {max(stale)}) — no recent corroboration",
             },
             ["stale_citation"],
@@ -446,12 +462,16 @@ def _check_staleness(text: str, budget_months: int) -> tuple[dict[str, Any], lis
 def cmd_validate(args: argparse.Namespace) -> int:
     try:
         text = _read_text(args.input)
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         _emit({
             "tool": TOOL_NAME,
+            "schema_version": SCHEMA_VERSION,
             "phase": "validate",
             "passed": False,
+            "checks": [],
+            "flags": ["file_read_error"],
             "error": f"could not read input: {e}",
+            "summary": f"could not read input: {e}",
             "input_file": args.input,
             "timestamp": _now_iso(),
         })
@@ -463,13 +483,48 @@ def cmd_validate(args: argparse.Namespace) -> int:
         "min_sizing_sources": 2,
         "staleness_budget_months": 24,
     }
-    if args.plan and os.path.isfile(args.plan):
+    if args.plan:
+        if not os.path.isfile(args.plan):
+            _emit({
+                "tool": TOOL_NAME,
+                "schema_version": SCHEMA_VERSION,
+                "phase": "validate",
+                "passed": False,
+                "checks": [],
+                "flags": ["plan_missing"],
+                "error": f"plan file not found: {args.plan}",
+                "summary": f"plan file not found: {args.plan}",
+                "input_file": args.input,
+                "timestamp": _now_iso(),
+            })
+            return 2
         try:
             with open(args.plan, "r", encoding="utf-8") as f:
                 plan_obj = json.load(f)
-            rubric.update(plan_obj.get("validation_rubric", {}))
-        except (OSError, json.JSONDecodeError):
-            pass  # Fall through with defaults.
+            if not isinstance(plan_obj, dict):
+                raise TypeError("RESEARCH_PLAN.json must be a JSON object")
+            vr = plan_obj.get("validation_rubric", {})
+            if not isinstance(vr, dict):
+                raise TypeError("validation_rubric must be an object")
+            if "required_sections" in vr and isinstance(vr["required_sections"], list):
+                rubric["required_sections"] = [str(x) for x in vr["required_sections"]]
+            for int_key in ("min_competitors", "min_sizing_sources", "staleness_budget_months"):
+                if int_key in vr:
+                    rubric[int_key] = int(vr[int_key])
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as e:
+            _emit({
+                "tool": TOOL_NAME,
+                "schema_version": SCHEMA_VERSION,
+                "phase": "validate",
+                "passed": False,
+                "checks": [],
+                "flags": ["plan_invalid"],
+                "error": f"invalid plan file: {e}",
+                "summary": f"invalid plan file: {e}",
+                "input_file": args.input,
+                "timestamp": _now_iso(),
+            })
+            return 2
 
     raw_dir = args.raw_dir or os.path.join(os.path.dirname(os.path.abspath(args.input)), "raw")
 
@@ -500,10 +555,9 @@ def cmd_validate(args: argparse.Namespace) -> int:
     checks.append(stale_check)
     flags.extend(stale_flags)
 
-    # `passed` ignores warnings (stale_citation is a warning, not a failure).
-    blocking = {"missing_section", "thin_competitor_set", "single_source_sizing",
-                "uncited_number", "broken_citation"}
-    passed = not (set(flags) & blocking)
+    # `passed` equals all(c["passed"] for c in checks); advisory warnings (`stale_citation`)
+    # set `passed: True, warning: True` on their check entry while populating `flags`.
+    passed = all(c["passed"] for c in checks)
 
     _emit({
         "tool": TOOL_NAME,
@@ -532,9 +586,24 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 # ---------- entry point ----------
 
+class _JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        _emit({
+            "tool": TOOL_NAME,
+            "schema_version": SCHEMA_VERSION,
+            "passed": False,
+            "checks": [],
+            "flags": ["argument_error"],
+            "error": f"argument error: {message}",
+            "summary": f"argument error: {message}",
+            "timestamp": _now_iso(),
+        })
+        raise SystemExit(2)
+
+
 def main(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(description="Helper for the /market-research skill")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p = _JsonArgumentParser(description="Helper for the /market-research skill")
+    sub = p.add_subparsers(dest="cmd", required=True, parser_class=_JsonArgumentParser)
 
     pp = sub.add_parser("plan", help="Emit a research plan (queries + seed fetch targets)")
     pp.add_argument("--input", required=True, help="Topic string OR path to a .md plan")

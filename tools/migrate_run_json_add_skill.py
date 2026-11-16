@@ -42,6 +42,15 @@ def migrate_file(run_json: Path) -> dict:
             "flag": "invalid_run_json",
         }
 
+    if not isinstance(data, dict):
+        return {
+            "name": "parse_run_json",
+            "passed": False,
+            "path": str(run_json),
+            "detail": "RUN.json must be a JSON object",
+            "flag": "invalid_run_json",
+        }
+
     existing = data.get("skill")
     if existing:
         return {
@@ -63,10 +72,19 @@ def migrate_file(run_json: Path) -> dict:
         }
 
     data["skill"] = inferred
-    run_json.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    try:
+        run_json.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        return {
+            "name": "write_run_json",
+            "passed": False,
+            "path": str(run_json),
+            "detail": f"could not write RUN.json: {exc}",
+            "flag": "write_failed",
+        }
     return {
         "name": "skill_backfilled",
         "passed": True,
@@ -85,6 +103,8 @@ def parse_args(argv: list[str]) -> Path:
             raise SystemExit(
                 "usage: migrate_run_json_add_skill.py [--root=review-stage]"
             )
+        else:
+            raise SystemExit(f"unknown argument: {arg}")
     return root
 
 

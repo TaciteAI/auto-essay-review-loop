@@ -243,9 +243,7 @@ def check(text: str, web_search: bool) -> dict[str, Any]:
             "detail": "STUB — --web-search=on requires future WebSearch MCP integration (Phase 2). Skipping real verification; only structural checks ran.",
         })
 
-    passed = not flags or all(f not in flags for f in (
-        "fantasy_tam", "nesting_violation", "missing_tam", "missing_sam", "missing_som"
-    ))
+    passed = all(c["passed"] for c in checks)
 
     return {
         "tool": "market_size_check",

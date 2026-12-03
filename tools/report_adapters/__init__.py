@@ -9,8 +9,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jinja2 import Environment, FileSystemLoader
-from markupsafe import Markup, escape
+try:
+    from jinja2 import Environment, FileSystemLoader
+    from markupsafe import Markup, escape
+except ModuleNotFoundError as exc:
+    raise ModuleNotFoundError(
+        "Missing optional dependency 'jinja2' (required for HTML report generation). "
+        "Install it with: pip install jinja2"
+    ) from exc
 
 from . import _helpers
 from .model import (

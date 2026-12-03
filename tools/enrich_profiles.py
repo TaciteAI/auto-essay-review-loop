@@ -532,29 +532,53 @@ def main(argv: list[str]) -> int:
     if enrichment_ok:
         write_json(raw_path, raw_records)
 
-    # Normalize. Map by profileUrl since Apify may reorder.
+    # Normalize. Map by normalized profile URL and publicIdentifier slug since Apify may reorder.
+    def _extract_slug(u: str) -> str:
+        u = u.strip().rstrip("/")
+        if "/in/" in u:
+            return u.split("/in/", 1)[1].split("/", 1)[0].split("?", 1)[0].casefold()
+        return u.casefold()
+
     normalized: list[dict] = []
     by_url: dict[str, dict] = {}
+    by_slug: dict[str, dict] = {}
     for rec in raw_records:
         if not isinstance(rec, dict):
             continue
-        url = (
-            rec.get("profileUrl")
-            or rec.get("url")
-            or rec.get("publicIdentifier")
-            or ""
-        )
-        if url and url.startswith("http"):
-            by_url[url.rstrip("/")] = rec
+        url = rec.get("profileUrl") or rec.get("url") or ""
+        if isinstance(url, str) and url.startswith("http"):
+            by_url[url.rstrip("/").casefold()] = rec
+            slug = _extract_slug(url)
+            if slug:
+                by_slug[slug] = rec
+        pub_id = rec.get("publicIdentifier")
+        if isinstance(pub_id, str) and pub_id.strip():
+            by_slug[pub_id.strip().casefold()] = rec
     for url in valid_urls:
-        rec = by_url.get(url.rstrip("/"))
+        rec = by_url.get(url.rstrip("/").casefold()) or by_slug.get(_extract_slug(url))
         if rec is None:
             continue
         normalized.append(
             normalize_record(rec, profile_url=url, channels=channels, actor=actor)
         )
 
-    fields_ok = all(
+    matched_ok = bool(normalized)
+    checks.append(
+        {
+            "name": "profiles_matched",
+            "passed": matched_ok,
+            "detail": (
+                f"matched {len(normalized)} of {len(valid_urls)} profile(s)"
+                if matched_ok
+                else f"0 of {len(valid_urls)} profile(s) matched Apify output"
+            ),
+            "value": len(normalized),
+        }
+    )
+    if not matched_ok:
+        flags.append("no_profiles_matched")
+
+    fields_ok = bool(normalized) and all(
         n.get("profileUrl") and (n.get("fullName") or n.get("firstName"))
         for n in normalized
     )
@@ -564,7 +588,7 @@ def main(argv: list[str]) -> int:
             "passed": fields_ok,
             "detail": (
                 f"{len(normalized)} normalized record(s); "
-                + ("all have name + url" if fields_ok else "some missing name or url")
+                + ("all have name + url" if fields_ok else "no matched records or some missing name/url")
             ),
             "value": len(normalized),
         }

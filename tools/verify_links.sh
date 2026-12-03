@@ -93,16 +93,35 @@ fi
 # grep -oE pulls all matches per line. We then trim trailing punctuation
 # that's commonly attached to URLs in prose: ) ] > , . ; ! ? "
 
-RAW_URLS=$(grep -oE 'https?://[^[:space:]]+' "${INPUT_FILE}" 2>/dev/null || true)
-
-# Trim trailing punctuation that is usually NOT part of the URL
-# (closing paren/bracket/angle, comma, period, semicolon, colon,
-# bang, question, quote, backtick).
-CLEAN_URLS=$(printf '%s\n' "${RAW_URLS}" \
-    | sed -E 's/[][)>.,;:!?"`]+$//' \
-    | sed -E 's/[][)>.,;:!?"`]+$//' \
-    | grep -E '^https?://' \
-    | sort -u)
+# Extract URLs outside fenced code blocks, preserving balanced parentheses
+# (e.g. Wikipedia URLs) and trimming only unmatched trailing punctuation.
+CLEAN_URLS=$(python3 -c '
+import re, sys
+from urllib.parse import urlparse
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+lines, in_fence = [], False
+for line in text.splitlines():
+    if line.lstrip().startswith(("```", "~~~")):
+        in_fence = not in_fence
+        continue
+    if not in_fence:
+        lines.append(line)
+urls = set()
+for line in lines:
+    for m in re.finditer(r"https?://[^\s"<>`]+", line):
+        u = m.group(0)
+        while u and u[-1] in ".,;:!?\x27\"`]>":
+            u = u[:-1]
+        while u.endswith(")") and u.count(")") > u.count("("):
+            u = u[:-1]
+        while u and u[-1] in ".,;:!?\x27\"`]>":
+            u = u[:-1]
+        host = (urlparse(u).hostname or "").lower()
+        if u.startswith(("http://", "https://")) and host not in ("localhost", "127.0.0.1", "::1"):
+            urls.add(u)
+for u in sorted(urls):
+    print(u)
+' "${INPUT_FILE}")
 
 # Drop empty lines from the unique list.
 URL_LIST=()

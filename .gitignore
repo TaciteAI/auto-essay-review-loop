@@ -2,10 +2,9 @@
 .aero/traces/
 traces/
 
-# Review state (regenerated each run)
-review-stage/REVIEW_STATE.json
+# Review stage runtime artifacts (including outbound prospect PII)
+review-stage/
 **/REVIEW_STATE.json
-review-stage/.report-index.cache.json
 
 # Local environment
 .env

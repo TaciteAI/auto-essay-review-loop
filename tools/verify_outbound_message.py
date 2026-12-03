@@ -43,6 +43,7 @@ CHANNEL_LIMITS = {
     "linkedin_connection": 300,
     "linkedin_dm": 900,
     "email": 1500,
+    "phone": 1500,
 }
 
 # Sensitive-trait words to avoid in cold outbound. These are not legal

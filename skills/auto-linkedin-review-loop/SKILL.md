@@ -1,7 +1,7 @@
 ---
 name: auto-linkedin-review-loop
 description: Autonomous multi-round review loop for LinkedIn posts. Runs four LinkedIn-native personas (executive-recruiter, cynical-scroller, growth-hacker, target-icp) in fresh threads each round via Codex MCP, applies fixes, and re-reviews until the post hits the engagement bar or MAX_ROUNDS is reached. Use when the user says "auto review my LinkedIn post", "review LinkedIn until it passes", or wants to ship a post without it sounding like broetry.
-argument-hint: [draft-path]
+argument-hint: '[draft-path]'
 allowed-tools: Bash(*), Read, Grep, Glob, Write, Edit, mcp__codex__codex, mcp__codex__codex-reply
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: auto-business-plan-review-loop
 description: Autonomous multi-round review loop for business plans. Five adversarial personas (vc-partner, unit-economics-skeptic, technical-cofounder, target-customer, competitor) plus deterministic structural and market-sizing checks iterate the plan until it would survive a real Monday-morning partner meeting. Use when the user says "review my business plan", "auto review biz plan", "polish the deck narrative", or has a `BUSINESS_PLAN.md` in the working tree and wants iterative sharpening.
-argument-hint: [path-to-plan.md] [-- icp: "VP Eng at a 200-person SaaS"] [-- difficulty: hard]
+argument-hint: '[path-to-plan.md] [-- icp: "VP Eng at a 200-person SaaS"] [-- difficulty: hard]'
 allowed-tools: Bash(*), Read, Grep, Glob, Write, Edit, Skill, mcp__codex__codex, mcp__codex__codex-reply
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: market-research
 description: Gather actual external market data — competitor list with URLs, market-size benchmarks with citations, customer pain signals, and pricing comparables — about a topic or business plan, then synthesize into a structured `MARKET_RESEARCH.md` artifact that downstream review skills can ground their critique against. Use when the user says "do market research on X", "research the competitive landscape", "find competitors", "size the market", or wants to enrich a business plan with real-world data before running `auto-business-plan-review-loop`.
-argument-hint: [topic-or-path-to-plan.md] [-- geo: "US"] [-- icp: "VP Eng at 200-person SaaS"] [-- depth: lite|balanced|max]
+argument-hint: '[topic-or-path-to-plan.md] [-- geo: "US"] [-- icp: "VP Eng at 200-person SaaS"] [-- depth: lite|balanced|max]'
 allowed-tools: Bash(*), Read, Grep, Glob, Write, Edit, WebSearch, WebFetch, Skill, mcp__codex__codex
 ---
 

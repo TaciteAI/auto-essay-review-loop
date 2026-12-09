@@ -384,30 +384,88 @@ def check_persona_orphans(skill_files: list[Path]) -> tuple[dict, list[str]]:
 
 
 def check_skill_frontmatter(skill_files: list[Path]) -> tuple[dict, list[str]]:
-    """Every SKILL.md must open with a `---\\nname: ...\\ndescription: ...\\n---`
-    block — that's how the harness discovers the skill. A SKILL.md without
-    frontmatter is silently invisible to the agent."""
+    """Every SKILL.md must open with a valid `---\\nname: ...\\ndescription: ...\\n---`
+    YAML block — that's how the harness discovers the skill. A SKILL.md with
+    missing or malformed YAML frontmatter fails to load in strict harnesses."""
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ImportError:
+        yaml = None  # Keep lint_skills functional in stdlib-only environments.
+
+    yaml_flow_indicators = ("[", "{", "*", "&", "!", "%", "@", "`")
+    string_fields = {"name", "description", "argument-hint", "allowed-tools"}
+
     bad: list[str] = []
+    errors: dict[str, str] = {}
+    flags: list[str] = []
     for sf in skill_files:
-        head = read(sf)[:1024]
-        if not head.startswith("---"):
-            bad.append(repo_relative(sf))
+        rel = repo_relative(sf)
+        text = read(sf)
+        m = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.DOTALL)
+        if not m:
+            bad.append(rel)
+            errors[rel] = "missing --- frontmatter block"
+            flags.append("skill_missing_frontmatter")
             continue
-        if not re.search(r"^name:\s*\S+", head, re.MULTILINE):
-            bad.append(repo_relative(sf))
+        fm = m.group(1)
+        if not re.search(r"^name:\s*\S+", fm, re.MULTILINE) or not re.search(
+            r"^description:\s*\S+", fm, re.MULTILINE
+        ):
+            bad.append(rel)
+            errors[rel] = "missing name or description"
+            flags.append("skill_missing_frontmatter")
             continue
-        if not re.search(r"^description:\s*\S+", head, re.MULTILINE):
-            bad.append(repo_relative(sf))
+
+        indicator_err = None
+        for line in fm.splitlines():
+            km = re.match(r"^([A-Za-z0-9_-]+):\s*(.+?)\s*$", line)
+            if km and km.group(1) in string_fields:
+                val = km.group(2)
+                if val.startswith(yaml_flow_indicators):
+                    indicator_err = (
+                        f"{km.group(1)} starts with unquoted YAML indicator {val[0]!r}; quote the value"
+                    )
+                    break
+        if indicator_err:
+            bad.append(rel)
+            errors[rel] = indicator_err
+            flags.append("skill_invalid_frontmatter")
+            continue
+
+        if yaml is not None:
+            try:
+                parsed = yaml.safe_load(fm)
+            except Exception as exc:
+                bad.append(rel)
+                errors[rel] = f"YAML parse error: {exc}"
+                flags.append("skill_invalid_frontmatter")
+                continue
+            if not isinstance(parsed, dict):
+                bad.append(rel)
+                errors[rel] = "frontmatter did not parse to a YAML mapping"
+                flags.append("skill_invalid_frontmatter")
+                continue
+            type_err = None
+            for key in string_fields:
+                if key in parsed and parsed[key] is not None and not isinstance(parsed[key], str):
+                    type_err = f"{key} parsed as {type(parsed[key]).__name__}, expected str"
+                    break
+            if type_err:
+                bad.append(rel)
+                errors[rel] = type_err
+                flags.append("skill_invalid_frontmatter")
+
     passed = not bad
     detail = (
-        f"{len(skill_files)} SKILL.md file(s) all have name+description frontmatter"
+        f"{len(skill_files)} SKILL.md file(s) all have valid name+description YAML frontmatter"
         if passed
-        else f"missing frontmatter or fields: {bad}"
+        else "invalid or missing frontmatter: "
+        + "; ".join(f"{k} ({errors[k]})" for k in bad)
     )
     return (
         {"name": "skill_frontmatter_present", "passed": passed,
-         "detail": detail, "bad": bad},
-        [] if passed else ["skill_missing_frontmatter"],
+         "detail": detail, "bad": bad, "errors": errors},
+        sorted(set(flags)),
     )
 
 

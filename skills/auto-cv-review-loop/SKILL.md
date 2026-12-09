@@ -1,7 +1,7 @@
 ---
 name: auto-cv-review-loop
 description: Autonomous multi-round review loop for resumes / CVs (markdown). Runs four CV-native personas (recruiter-6sec-scan, hiring-manager-domain, ats-parser, interview-prep-thief) in fresh threads each round via Codex MCP, applies fixes, and re-reviews until the CV would survive the 6-second scan, the ATS pre-screen, and the interview, or MAX_ROUNDS is reached. Use when the user says "auto review my CV", "auto review my resume", "review CV until it passes", or wants to ship a resume without it sounding like every other one in the stack.
-argument-hint: [draft-path] [--target-pages=1|2]
+argument-hint: '[draft-path] [--target-pages=1|2]'
 allowed-tools: Bash(*), Read, Grep, Glob, Write, Edit, mcp__codex__codex, mcp__codex__codex-reply
 ---
 

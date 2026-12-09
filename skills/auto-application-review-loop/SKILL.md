@@ -1,7 +1,7 @@
 ---
 name: auto-application-review-loop
 description: Autonomous multi-round review loop for job, grant, fellowship, and program applications (YC, Schmidt Futures, Open Philanthropy, NSF, grad school, MBA, accelerators). Runs four application-native personas (selection-committee-skeptic, domain-bar-raiser, narrative-coherence, red-flag-detector) in fresh threads each round via Codex MCP, applies fixes, and re-reviews until the application would survive a 200-app weekend on a partner's laptop or MAX_ROUNDS is reached. Use when the user says "auto review my application", "review my YC app", "review my fellowship application", or has a Q-and-A markdown draft they want sharpened before submission.
-argument-hint: [draft-path]
+argument-hint: '[draft-path]'
 allowed-tools: Bash(*), Read, Grep, Glob, Write, Edit, mcp__codex__codex, mcp__codex__codex-reply
 ---
 

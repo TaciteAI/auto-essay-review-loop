@@ -1,7 +1,7 @@
 ---
 name: auto-slides-review-loop
 description: Autonomous multi-round review loop for slide decks (pitch decks, academic talks, internal presentations). Selects a scenario-specific four-persona panel via the --scenario flag (pitch / academic / internal), runs them in fresh threads each round via Codex MCP, applies fixes, and re-reviews until the deck would survive its actual audience or MAX_ROUNDS is reached. Use when the user says "auto review my deck", "review my pitch", "review my talk", "review slides until they pass", or wants to ship a presentation without it dying on stage.
-argument-hint: [draft-path] --scenario=pitch|academic|internal [--talk-length=N] [--stage=pre-seed|seed|series-a]
+argument-hint: '[draft-path] --scenario=pitch|academic|internal [--talk-length=N] [--stage=pre-seed|seed|series-a]'
 allowed-tools: Bash(*), Read, Grep, Glob, Write, Edit, mcp__codex__codex, mcp__codex__codex-reply
 ---
 
